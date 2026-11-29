@@ -170,7 +170,7 @@ async def test_interpreter_simultaneous_first_use(sandbox_python):
     # but must never execute in a second, unpublished interpreter.
     successes = [r for r in results if not r.startswith("Error:")]
     assert sorted(successes) in (["1"], ["1", "2"])
-    assert all(r in successes or "Session is executing run" in r for r in results)
+    assert all(r in successes or "Interpreter is executing run" in r for r in results)
     assert await lab.call("print(x)") == str(len(successes))
 
 
@@ -213,7 +213,7 @@ async def test_interpreter_busy_and_requester_death(sandbox_python):
     await lab.until(marker.exists)
     worker.kill()
     await worker.wait()
-    assert "Session is executing run" in await lab.call("x = 99")
+    assert "Interpreter is executing run" in await lab.call("x = 99")
     release.touch()
     durable, _ = lab.paths()
     await lab.until(lambda: json.loads((durable / "state.json").read_text())["active"] is None)
@@ -245,7 +245,7 @@ async def test_interpreter_process_loss_warns_and_preserves_files(sandbox_python
     os.kill(pid, signal.SIGTERM)
     await lab.until(lambda: not (runtime / "rpc.sock").exists())
     result = await lab.call("print('x' in globals())")
-    assert "session was reset" in result and result.endswith("False")
+    assert "interpreter was reset" in result and result.endswith("False")
     assert marker.read_text() == "saved"
     assert await lab.call("print('next')") == "next"
 
@@ -289,7 +289,7 @@ async def test_interpreter_timeout_and_output_contract(sandbox_python):
     result = await lab.call("x = 42; import time; time.sleep(60)", timeout=1)
     assert "timed out" in result and "Do not automatically replay" in result
     result = await lab.call("print('x' in globals())")
-    assert "session was reset" in result and result.endswith("False")
+    assert "interpreter was reset" in result and result.endswith("False")
 
 
 @pytest.mark.story("failure-never-looks-like-success")
@@ -318,7 +318,7 @@ async def test_interpreter_unpublished_run_blocks_and_completed_run_reconciles(s
     (runs / f"{run_id}.json").write_text(json.dumps({"status": "complete"}))
     (durable / "state.json").write_text(json.dumps({"version": 1, "generation": "previous", "active": run_id}))
     result = await lab.call("print('recovered')", chat="complete-before-crash")
-    assert "session was reset" in result and result.endswith("recovered")
+    assert "interpreter was reset" in result and result.endswith("recovered")
 
 
 @pytest.mark.story("told-what-was-lost", "sandbox-side-records-bounded")
@@ -327,7 +327,7 @@ async def test_interpreter_abrupt_python_exit_and_result_retention(sandbox_pytho
     result = await lab.call("import os; os._exit(0)")
     assert "exited before returning a result" in result
     result = await lab.call("print('ready')")
-    assert "session was reset" in result and result.endswith("ready")
+    assert "interpreter was reset" in result and result.endswith("ready")
     durable, _ = lab.paths()
     old = list((durable / "runs").glob("*.json"))
     for path in old:
@@ -355,4 +355,4 @@ async def test_interpreter_contracts_detect_injected_faults(sandbox_python, faul
         await lab.until(lambda: not (runtime / "rpc.sock").exists())
         observed = await lab.call("print('x' in globals())", fault=fault)
         with pytest.raises(AssertionError):
-            assert "session was reset" in observed, "reset contract must catch suppressed generation warnings"
+            assert "interpreter was reset" in observed, "reset contract must catch suppressed generation warnings"
