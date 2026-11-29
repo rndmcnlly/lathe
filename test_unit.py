@@ -1224,6 +1224,22 @@ async def test_rendered_manual(tools, wrapped):
     assert "overview" in await tools.lathe("nonexistent")
 
 
+@pytest.mark.parametrize("computer", [True, False])
+@pytest.mark.story("manual-on-demand", "small-agent-copes")
+async def test_every_manual_page_is_discoverable(tools, computer):
+    # Splitting a manual (#133) only helps if the agent can find the pieces:
+    # the overview's page list, the unknown-page index, and the tool schema.
+    tools.valves.allow_computer_use = computer
+    overview, index = await tools.lathe(), await tools.lathe("nonexistent")
+    schema = re.search(r":param manpage: (.*)", type(tools).lathe.__doc__).group(1)
+    pages = [page for page in tools._MANPAGES if page != "overview" and (computer or page != "computer")]
+    for page in pages:
+        assert f'- "{page}":' in overview, page
+        assert f"  {page}:" in index, page
+        assert f'"{page}"' in schema, page
+        assert not (await tools.lathe(page)).startswith(("Error:", "Unknown manpage"))
+
+
 @pytest.mark.parametrize("configured", [False, True])
 @pytest.mark.story("agent-orients-once")
 async def test_chat_init_and_notice_delivery(tools, transport, configured):

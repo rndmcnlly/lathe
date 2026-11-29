@@ -5002,31 +5002,66 @@ class Tools:
             {computer_commands}
             """),
         "services": textwrap.dedent("""\
-            # Lathe: Service Details
+            # Lathe: Services
 
-            Start applications with bash(), then expose(target="http:<port>",
-            access="private"). expose never installs or starts applications.
-            Shells and IDEs provide arbitrary execution: always keep them private.
+            ## Common path: start, check, expose
+
+            Lathe has no app installer. Start a program with bash(), check it, then
+            expose(target="http:<port>", access="private"). expose never installs or
+            starts applications. Shells and IDEs provide arbitrary execution: always
+            keep them private.
             {desktop_services_note}
 
-            Quick workflow: inspect installation/port ownership; launch with
-            bash(foreground_seconds=0); check HTTP and logs; expose privately;
-            recheck after a pause or stop. Shell &/nohup does not select Lathe background
-            mode and may still wait for the foreground window. Chain dependent
-            steps with &&: a failed probe does not stop the commands after it.
+            1. Inspect: is the program installed, and who owns the port? If a
+               listener is already there, identify it (see "Process identity and
+               ports") and reuse a matching healthy instance. Never kill an unknown
+               listener or stale PID.
+            2. Launch in Lathe's background mode, bound to 0.0.0.0 (Daytona's preview
+               proxy cannot reach loopback; keep everything else on 127.0.0.1):
+               bash(command="python3 -m http.server 8000 --bind 0.0.0.0 --directory /home/daytona/workspace/site",
+                    foreground_seconds=0)
+               Shell &/nohup does not select Lathe background mode and may still wait
+               for the foreground window. Keep the returned CMD descriptor.
+            3. Check: in a later bash call, fetch http://127.0.0.1:8000/ with a short
+               timeout (Python's urllib.request needs no curl) and check the content,
+               not merely a 200 status. On failure, read $CMD/log before exposing.
+               Chain dependent steps with &&: a failed probe does not stop the
+               commands after it.
+            4. Expose: expose(target="http:8000", access="private"), then verify the
+               preview reaches this server. If it fails, report that; do not silently
+               switch to public. Public exposure requires the user's explicit request.
+            5. Return: a pause keeps the server running; a stop ends it. Recheck (3),
+               relaunch if needed, then call expose again for a fresh URL. Preview
+               registration neither keeps a sandbox awake nor restarts a process.
 
-            ## Install and operate ordinary programs
+            {preview_access_note}
 
-            Lathe has no app installer or managed application bundle. For a first
-            setup, read this manual, relevant existing skills, and the configured
-            agent handbook when needed. The handbook is an optional reference,
-            not executable setup or a required public dependency. Use installed
-            programs or sources the sandbox can reach, including intranet mirrors.
-            Examples include code-server (IDE), dufs (file browser), ttyd (terminal),
-            or a static HTTP server. Inspect the installed version and --help;
-            confirm architecture, dependencies, and published checksums before
-            installing. Never upgrade an existing installation merely to start it:
-            ask about version, extensions, configuration, and upgrade preferences.
+            A static site needs only the Python 3 already used by Lathe: no handbook,
+            package installation, or outbound download. Serve a dedicated directory
+            containing only intended public-facing content, not the entire workspace.
+            Python's HTTP server lists directories and follows symlinks: check for
+            links that could expose files outside this root. This is a development
+            preview, not a hardened hosting service. Editing files under the served
+            root needs only a browser refresh, not a server restart.
+
+            After a successful first setup, OFFER to save it as a skill and write one
+            only after an explicit yes: lathe(manpage="skills"). Rarely, an app needs
+            a fixed credential header from the preview: lathe(manpage="headers").
+
+            ## Install ordinary programs
+
+            There is no managed application bundle. For a first setup, read relevant
+            existing skills, and the configured agent handbook when needed. The
+            handbook is an optional reference, not executable setup or a required
+            public dependency. Use installed programs or sources the sandbox can
+            reach, including intranet mirrors. Examples include code-server (IDE),
+            dufs (file browser), ttyd (terminal), or a static HTTP server. Inspect the
+            installed version and --help; confirm architecture, dependencies, and
+            published checksums before installing. Never upgrade an existing
+            installation merely to start it: ask about version, extensions,
+            configuration, and upgrade preferences.
+
+            ## Process identity and ports
 
             Choose an existing absolute root and check the requested port before
             launch. Inspect listeners with ss/lsof when installed, or /proc on
@@ -5041,18 +5076,21 @@ class Tools:
             directories. Start via bash; use its background sidecars to inspect
             logs and exit status, or an explicitly detached process with recorded
             PID/start identity. Check HTTP readiness with a bounded timeout and
-            inspect logs on failure before exposing. Verify browser behavior too:
-            a listening socket does not prove IDE or terminal WebSockets work.
-            Prefer selected config fields and bounded logs over raw dumps. Redact
-            token/secret/key values and login-token URLs from screen-facing
-            inspection unless the user asked for those values; this is a display
-            habit, not automatic secret detection.
-            Bind services you will expose to 0.0.0.0: Daytona's preview proxy cannot
-            reach loopback. Keep everything else on 127.0.0.1.
+            inspect logs on failure before exposing.
+
+            ## IDEs, terminals and file browsers
+
+            Verify browser behavior too: a listening socket does not prove IDE or
+            terminal WebSockets work. Prefer selected config fields and bounded logs
+            over raw dumps. Redact token/secret/key values and login-token URLs from
+            screen-facing inspection unless the user asked for those values; this is
+            a display habit, not automatic secret detection.
             Disable app authentication only behind a verified private preview (the
             wrapper authenticates) with no unauthenticated direct path; otherwise
             retain app auth.
             Private registration does not secure other routes to the same app.
+
+            ## Shutdown and recovery
 
             For shutdown, recheck the recorded identity before sending TERM to
             that process (or a deliberately created, verified process group).
@@ -5060,9 +5098,9 @@ class Tools:
             processes without permission. After a pause or stop, verify or relaunch
             the intended application before renewing exposure.
             The sandbox filesystem survives pauses and stops, not deletion.
-            Preview registration neither keeps a sandbox awake nor restarts a process.
-
-            {preview_access_note}
+            """),
+        "skills": textwrap.dedent("""\
+            # Lathe: Reusable Skills
 
             ## Develop reusable skills with the user
 
@@ -5078,39 +5116,15 @@ class Tools:
             "carry on" is not. Record the tested
             version, installation/source paths, start/stop/readiness checks,
             process identity, port-reuse choices, and upgrade preferences, not
-            secrets or expiring preview URLs. Do not install prepackaged skills
+            secrets or expiring preview URLs. Keep binaries, configuration, logs,
+            and service state outside skill directories. Do not install prepackaged skills
             or grow skills automatically. Deletion means forget: an absent skill
             may be offered again after use, never silently regenerated.
 
-            ## Worked example: a static site, then a reusable skill
+            ## Worked example: the static site as a skill
 
-            A simple static preview needs only the Python 3 already used by Lathe;
-            no handbook, package installation, or outbound download is necessary.
-            For example, use write() to create
-            /home/daytona/workspace/site/index.html with the user's page. Serve a
-            dedicated directory containing only intended public-facing content,
-            not the entire workspace. Python's HTTP server lists directories and
-            follows symlinks: check for links that could expose files outside this
-            root. This is a development preview, not a hardened hosting service.
-
-            Check port 8000 using the identity/reuse procedure above, then start:
-
-            bash(command="python3 -m http.server 8000 --bind 0.0.0.0 --directory /home/daytona/workspace/site",
-                 foreground_seconds=0)
-
-            Keep the returned background descriptor. In a subsequent bash call,
-            fetch http://127.0.0.1:8000/index.html using Python's urllib.request
-            with a short timeout. Check the actual page content, not merely a 200
-            status, and inspect the background log if startup fails. Then call:
-
-            expose(target="http:8000", access="private")
-
-            Verify that the preview reaches this server. If it does not, do not
-            silently switch to public access. Public exposure requires the user's
-            explicit request. Editing files under the served root needs only a
-            browser refresh, not a server restart.
-
-            After success, ask: "Would you like me to save our tested preview
+            After the static site in lathe(manpage="services") works, ask: "Would
+            you like me to save our tested preview
             procedure as a skill for next time?" With approval, write a SKILL.md
             in the appropriate location above, with YAML name and description.
             Capture the root, chosen port and bind address, launch command,
@@ -5125,8 +5139,11 @@ class Tools:
             the intended server is already running, then reuse it or restart it
             safely. The saved skill is the user's adapted knowledge, not a newly
             installed tool or a named expose target.
+            """),
+        "headers": textwrap.dedent("""\
+            # Lathe: Upstream Application Headers
 
-            ## Upstream application headers
+            ## Browser headers already pass through
 
             Browser headers already reach the application: a conforming wrapper
             forwards every header the app's own page script sends (CSRF markers,
@@ -5136,6 +5153,8 @@ class Tools:
             own CSRF check. If the app works on localhost but fails through the
             preview, read the error body (wrappers pass app error bodies through)
             and suspect cookies, origin or base path before headers.
+
+            ## When to inject headers
 
             upstream_headers is for values the browser cannot hold, such as a
             fixed credential for an app with no login of its own:
@@ -5147,6 +5166,8 @@ class Tools:
             public_headers_acknowledged=True, set only when the user approved
             letting anyone with the URL act with those values. Headers do not
             prove visitor identity. The application decides what they mean.
+
+            ## Rules and limits
 
             Configured names replace browser-supplied values case-insensitively.
             No application assertion namespace is reserved. Authorization (including Basic) is
@@ -5161,7 +5182,6 @@ class Tools:
             If the app trusts an assertion, separately verify its trusted-peer
             rules and direct/upstream bypass routes. Exposure does not secure
             alternate paths into the sandbox application.
-
             """),
         "overview": textwrap.dedent("""\
             # Lathe Toolkit: Overview
@@ -5198,8 +5218,9 @@ class Tools:
             - Start services with bash, check readiness, then expose http:<port>.
               Never expose shells or IDEs publicly.
             - For a first app setup, consult the services manual and configured
-              handbook when needed. After success, offer to save a skill; wait
-              for an explicit yes ("continue" is not approval). Skills are never created automatically.
+              handbook when needed. After success, offer to save a skill
+              (lathe(manpage="skills")); wait for an explicit yes ("continue" is
+              not approval). Skills are never created automatically.
             - pause freezes work and keeps live state; use it when finished for now or waiting
               for something outside the sandbox. Jobs inside the sandbox cannot make progress while paused.
             - stop keeps disk files but ends processes and interpreter state across all
@@ -5212,7 +5233,9 @@ class Tools:
             Call lathe(manpage="...") with:
             - "interpret": persistent Python state and limitations (vs. one-shot bash).
             - "background": shell-job sidecars and inspection/poll/kill recipes.
-            - "services": browser file transfer, sites, terminals, IDEs, headers, recovery.
+            - "services": start, check and expose a service; ports, terminals, IDEs, recovery.
+            - "skills": save a tested procedure as a skill, with the user's approval.
+            - "headers": rare fixed credential headers for expose.
             {computer_manual_line}            - "egress": network allowlist and user-assisted workarounds for blocked hosts.
             - "version": installed toolkit version.
 
@@ -5229,7 +5252,9 @@ class Tools:
     _MANPAGE_INDEX: dict[str, str] = {
         "overview": "Big-picture orientation: sandbox model, tool catalog, key workflows, gotchas.",
         "interpret": "Conversation-scoped Python interpreter: state model, when to use vs bash, limitations.",
-        "services": "Advanced service details: lifecycle, ports, logs, manual configuration, and recovery.",
+        "services": "Start, check and expose a service; process identity, ports, IDEs, terminals, recovery.",
+        "skills": "Saving a tested procedure as a skill with the user's approval; skill locations.",
+        "headers": "Fixed upstream headers for expose: when to inject, limits, trust boundaries.",
         "computer": "Shared browser and desktop: page commands, peek/poke, VNC access and human handoff.",
         "background": "Background job sidecar files, and inspection/poll/kill recipes.",
         "egress": "Deployment-dependent network access, mirrors, and user-assisted transfers.",
@@ -5244,7 +5269,7 @@ class Tools:
     ) -> str:
         """
         Read operational orientation or a task-specific manual page.
-        :param manpage: "overview" for safeguards and page index; "interpret", "background", "services", "computer", "egress" for details; "version" for installed version.
+        :param manpage: "overview" for safeguards and page index; "interpret", "background", "services", "skills", "headers", "computer", "egress" for details; "version" for installed version.
         """
         type_err = _check_tool_params({"manpage": manpage}, type(self).lathe)
         if type_err:
