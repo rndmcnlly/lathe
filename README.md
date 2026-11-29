@@ -25,6 +25,7 @@ Lathe does not import `open_webui.*`, use OWUI file storage, or change stored mo
 1. **Daytona account** with an API key for the v2 platform ([daytona.com](https://www.daytona.com/))
 2. **Open WebUI ≥ 0.12.0** with Native function calling mode enabled
 3. Models that support tool/function calling (`view()` and `peek` screenshots additionally need a vision-capable model)
+4. Enough context: Lathe's tool schema costs about 4.8k tokens per request with computer use on. In small-model playtests (`ax/REPORT-round2.md`), 12k tokens of context worked and 8k did not; for small models, `allow_computer_use=false` is the first lever (about 450 tokens per request)
 
 The toolkit requires Open WebUI 0.12.0 or newer, including its native conversation orchestration and image-history support for `view()`.
 

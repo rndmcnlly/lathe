@@ -5,7 +5,7 @@ author_url: https://adamsmith.as
 description: Coding agent tools (lathe, bash, read, write, edit, glob, grep, view, show, peek, poke, interpret, onboard, expose, pause, stop, destroy) backed by one persistent per-user sandbox that tools wake as needed.
 required_open_webui_version: 0.12.0
 requirements: httpx, pydantic>=2, cachetools, PyYAML
-version: 2.2.0
+version: 2.3.0
 licence: MIT
 """
 
@@ -469,7 +469,9 @@ async def _http_preview(valves, sandbox_id: str, port: int, user: dict,
         raise RuntimeError(
             "Private HTTP preview unavailable: this deployment has no private preview service "
             "(no wrapper is configured). An administrator can configure one. No public URL was "
-            "returned; use access=\"public\" only if the user explicitly asks for a link anyone can use."
+            "returned; use access=\"public\" only if the user explicitly asks for a link anyone can use. "
+            "Private means only the owner can open the link; keep the service bound to 0.0.0.0, "
+            "since no preview of either kind can reach 127.0.0.1."
         )
     if access == "private" or upstream_headers:
         endpoint_parts = urllib.parse.urlsplit(endpoint)
