@@ -1,6 +1,6 @@
 # Lathe
 
-A single-file Open WebUI toolkit that gives any model a coding agent's tool surface: `bash`, `read`, `write`, `edit`, `glob`, `grep`, `interpret`, `view`, `show`, `peek`, `poke`, `onboard`, `lathe`, `expose`, `restart`, `destroy`, executing against per-user cloud sandboxes via [Daytona](https://www.daytona.com/).
+A single-file Open WebUI toolkit that gives any model a coding agent's tool surface: `bash`, `read`, `write`, `edit`, `glob`, `grep`, `interpret`, `view`, `show`, `peek`, `poke`, `onboard`, `lathe`, `expose`, `pause`, `stop`, `destroy`, executing against per-user cloud sandboxes via [Daytona](https://www.daytona.com/).
 
 **For users**: See [lathe.tools](https://lathe.tools) for what Lathe can do, how to use it, and example workflows.
 
@@ -17,7 +17,7 @@ Lathe does not import `open_webui.*`, use OWUI file storage, or change stored mo
 - **Per-user sandbox isolation** — Each OWUI user gets exactly one sandbox, identified by their email address. Users cannot access each other's sandboxes.
 - **Deployment label scoping** — Sandboxes are tagged with a `deployment_label` (e.g. `chat.example.com`), so multiple OWUI instances sharing a Daytona account do not collide.
 - **User secrets** — The `env_vars` UserValve is a password field (masked in UI), but its values are deliberately entrusted to the model through every `bash` command it can invoke. The model can read command environments and should be treated as able to disclose or misuse these credentials. Use narrowly scoped, revocable credentials only.
-- **Lifecycle confirmation**: `restart` and `destroy` require confirmation through Open WebUI's interactive dialog.
+- **Lifecycle confirmation**: `stop` and `destroy` require confirmation through Open WebUI's interactive dialog.
 - **Model-facing guidance, not configuration changes**: Tool outputs contain prescriptive guidance and discovered AGENTS.md/skill context. Treat these as model-visible instructions, not merely data.
 
 ## Requirements
@@ -341,12 +341,12 @@ at install time, so the model may still see `destroy()`; Lathe's overview omits
 the tool and any call returns the configured guidance without prompting or
 contacting Daytona.
 
-`restart()` works independently of both valves. It uses Daytona's control
-plane (`write:sandboxes`) and can work when shell commands fail. It keeps the
-same sandbox and disk, but clears memory and ends running processes across all
-chats, so it requires interactive confirmation. Daytona requires a running
-sandbox for restart, so a paused one briefly resumes first. An already
-stopped sandbox cold-starts directly.
+`pause()` and `stop()` work independently of both valves. They use Daytona's
+control plane (`write:sandboxes`) even if shell commands fail. Pause freezes
+work and keeps live state. Stop clears live state across chats and requires
+confirmation. Daytona can only stop a running sandbox, so a paused sandbox
+briefly resumes first. To reboot, stop and then retry the tool that needs the
+sandbox: ordinary tool calls wake a paused or stopped sandbox automatically.
 
 ## UserValves (per-user configuration)
 
@@ -372,7 +372,8 @@ stopped sandbox cold-starts directly.
 | `poke(command, args)` | Send desktop input or change its lifecycle; coordinate human login explicitly |
 | `interpret(code, timeout)` | Run Python in a conversation-scoped persistent interpreter |
 | `expose(target, access)` | Publish a running `http:<port>` service or the `vnc` desktop with explicit `public` or `private` access |
-| `restart()` | Boot the existing sandbox afresh after interactive confirmation; keep its disk and settings |
+| `pause()` | Freeze the existing sandbox, preserving files, processes and memory |
+| `stop()` | Clear the existing sandbox's processes and memory after interactive confirmation; keep disk and settings |
 | `destroy()` | Permanently delete the sandbox after interactive confirmation, if enabled by the administrator |
 
 Search scopes are workspace-relative, with ripgrep's brace, `!`, ignore, and

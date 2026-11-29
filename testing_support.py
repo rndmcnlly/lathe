@@ -7,7 +7,8 @@ must not silently update its own oracle. Tuple: JSON type, required, default.
 EXPECTED_SCHEMA = {
     "lathe": {"manpage": ("string", False, "overview")},
     "destroy": {},
-    "restart": {},
+    "pause": {},
+    "stop": {},
     "onboard": {"path": ("string", True, None)},
     "bash": {"command": ("string", True, None), "workdir": ("string", False, "/home/daytona/workspace"),
              "foreground_seconds": ("integer", False, -1)},

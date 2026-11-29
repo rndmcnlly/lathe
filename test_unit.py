@@ -167,9 +167,9 @@ def test_tools_interface(module):
         assert actual == expected, name
         assert inspect.getdoc(method), name
         assert "__user__" in params and "__event_emitter__" in params
-        if name not in {"lathe", "destroy", "restart"}:
+        if name not in {"lathe", "destroy", "pause", "stop"}:
             assert "__chat_id__" in params, name
-    for name in ("destroy", "restart"):
+    for name in ("destroy", "stop"):
         assert "__event_call__" in inspect.signature(methods[name]).parameters
 
 
@@ -1915,10 +1915,15 @@ async def test_destroy_refuses_when_disabled_during_confirmation(tools):
     assert "Sandbox deletion is disabled" in result
 
 
-@pytest.mark.parametrize("status,first_action", [
-    ("running", "restart"), ("paused", "resume"), ("stopped", "start"),
+@pytest.mark.parametrize("tool,status,steps", [
+    ("pause", "running", [("pause", "pausing", "paused")]),
+    ("pause", "paused", []),
+    ("pause", "stopped", []),
+    ("stop", "running", [("stop", "stopping", "stopped")]),
+    ("stop", "paused", [("resume", "assigned", "running"), ("stop", "stopping", "stopped")]),
+    ("stop", "stopped", []),
 ])
-async def test_restart_uses_control_plane_and_waits_for_fresh_boot(tools, http, clock, status, first_action):
+async def test_sandbox_standby_uses_only_control_plane(tools, http, clock, tool, status, steps):
     tools.valves.auto_create_sandbox = False
     tools.valves.allow_sandbox_destroy = False
     running = {**record(), "persistent": True}
@@ -1927,41 +1932,36 @@ async def test_restart_uses_control_plane_and_waits_for_fresh_boot(tools, http, 
     responses = [
         (*SEARCH, listing(original)),
         (*GET, httpx.Response(200, json=original)),
-        (*GET, httpx.Response(200, json=original)),
     ]
-    actions = [first_action, "restart"] if status == "paused" else [first_action]
-    for action in actions:
-        accepted = "stopping" if action == "restart" else "assigned"
+    if tool == "stop" and steps:
+        responses.append((*GET, httpx.Response(200, json=original)))
+    previous = status
+    for action, accepted, final in steps:
         responses.extend([
             ("POST", f"/sandboxes/sb/{action}", httpx.Response(202, json={"id": "sb", "status": accepted})),
+            (*GET, httpx.Response(200, json={**running, "status": previous})),
             (*GET, httpx.Response(200, json={**running, "status": accepted})),
-            (*GET, httpx.Response(200, json={**running, "status": "booting"})),
-            (*GET, httpx.Response(200, json=running)),
+            (*GET, httpx.Response(200, json={**running, "status": final})),
         ])
-    responses.extend([
-        ("GET", "/sb/processes", httpx.Response(401)),
-        ("GET", "/sb/processes", httpx.Response(200, json={"processes": []})),
-        ("GET", "/sb/processes", httpx.Response(200, json={"processes": []})),
-        ("GET", "/sb/processes", httpx.Response(200, json={"processes": []})),
-    ])
+        previous = final
     pending = iter(responses)
 
     def handler(request):
         method, path, response = next(pending)
         assert (request.method, request.url.path) == (method, path)
-        if method == "POST":
+        if method == "POST" and tool == "stop":
             confirmation.assert_awaited_once()
         return response
 
     http(handler)
-    result = await tools.restart(__user__=USER, __event_call__=confirmation)
-    assert "Sandbox restarted" in result
-    assert "toolbox" not in result
+    kwargs = {"__event_call__": confirmation} if tool == "stop" else {}
+    result = await getattr(tools, tool)(__user__=USER, **kwargs)
+    assert (steps[-1][2] if steps else f"already {status}") in result
     assert next(pending, None) is None
 
 
-async def test_restart_requires_confirmation_and_keeps_sandbox_when_cancelled(tools, http):
-    assert "cannot confirm" in await tools.restart(__user__=USER)
+async def test_stop_requires_confirmation_and_keeps_sandbox_when_cancelled(tools, http):
+    assert "cannot confirm" in await tools.stop(__user__=USER)
 
     original = {**record(), "persistent": True}
     def handler(request):
@@ -1973,22 +1973,24 @@ async def test_restart_requires_confirmation_and_keeps_sandbox_when_cancelled(to
 
     http(handler)
     confirm = AsyncMock(return_value=False)
-    assert "cancelled" in await tools.restart(__user__=USER, __event_call__=confirm)
+    assert "cancelled" in await tools.stop(__user__=USER, __event_call__=confirm)
     confirm.assert_awaited_once()
 
 
-async def test_restart_does_not_create_missing_sandbox(tools, http):
+@pytest.mark.parametrize("tool", ["pause", "stop"])
+async def test_standby_does_not_create_missing_sandbox(tools, http, tool):
     def handler(request):
         assert (request.method, request.url.path) == SEARCH
         return listing()
 
     http(handler)
     confirm = AsyncMock(return_value=True)
-    assert "No sandbox found" in await tools.restart(__user__=USER, __event_call__=confirm)
+    kwargs = {"__event_call__": confirm} if tool == "stop" else {}
+    assert "No sandbox found" in await getattr(tools, tool)(__user__=USER, **kwargs)
     confirm.assert_not_called()
 
 
-async def test_restart_does_not_touch_reassociated_sandbox(tools, http):
+async def test_stop_does_not_touch_reassociated_sandbox(tools, http):
     original = {**record(), "persistent": True}
     responses = iter([
         listing(original), httpx.Response(200, json=original),
@@ -2000,34 +2002,32 @@ async def test_restart_does_not_touch_reassociated_sandbox(tools, http):
         return next(responses)
 
     http(handler)
-    result = await tools.restart(__user__=USER, __event_call__=AsyncMock(return_value=True))
+    result = await tools.stop(__user__=USER, __event_call__=AsyncMock(return_value=True))
     assert "no longer associated" in result
 
 
-async def test_restart_reports_completed_reboot_when_toolbox_stays_unavailable(tools, http, clock):
-    original = {**record(), "persistent": True}
-    toolbox_checks = 0
+async def test_stop_joins_concurrent_resume(tools, http, clock):
+    paused = record("paused", persistent=True)
+    responses = iter([
+        (*SEARCH, listing(paused)),
+        (*GET, httpx.Response(200, json=paused)),
+        (*GET, httpx.Response(200, json=paused)),
+        (*RESUME, httpx.Response(409)),
+        (*GET, httpx.Response(200, json=record("booting", persistent=True))),
+        (*GET, httpx.Response(200, json=record(persistent=True))),
+        ("POST", "/sandboxes/sb/stop", httpx.Response(202)),
+        (*GET, httpx.Response(200, json=record("stopped", persistent=True))),
+    ])
 
     def handler(request):
-        nonlocal toolbox_checks
-        method, path = request.method, request.url.path
-        if (method, path) == SEARCH:
-            return listing(original)
-        if (method, path) == GET:
-            return httpx.Response(200, json=original)
-        if path == "/sandboxes/sb/restart":
-            assert method == "POST"
-            return httpx.Response(202, json={"id": "sb", "status": "stopping"})
-        assert (method, path) == ("GET", "/sb/processes")
-        toolbox_checks += 1
-        return httpx.Response(401)
+        method, path, response = next(responses)
+        assert (request.method, request.url.path) == (method, path)
+        return response
 
     http(handler)
-    result = await tools.restart(__user__=USER, __event_call__=AsyncMock(return_value=True))
-    assert result.startswith("Sandbox restarted.")
-    assert "toolbox" in result and "unavailable" in result
-    assert toolbox_checks > 1
-    assert clock() <= 65
+    result = await tools.stop(__user__=USER, __event_call__=AsyncMock(return_value=True))
+    assert result.startswith("Sandbox stopped.")
+    assert next(responses, None) is None
 
 
 async def test_execute_follows_log_pages_and_separates_channels(tools, transport):

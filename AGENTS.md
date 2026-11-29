@@ -134,8 +134,8 @@ edits need offline tests, not paid model qualification solely for wording.
   backed by upstream evidence, not a speculative version matrix.
 - **Daytona v2 lifecycle**: one `persistent` sandbox per user, paused when idle,
   no volumes, and no automatic deletion. Explicit destruction requires the
-  admin valve and user confirmation. Explicit restart also requires user
-  confirmation and acts on the existing sandbox via the control plane.
+  admin valve and user confirmation. Explicit pause and stop act on the
+  existing sandbox via the control plane. Stop requires user confirmation.
   Names are not unique: idempotency
   keys decide create races, and replay deleted sandboxes, so creation walks a
   numbered key sequence. Search lags; only per-ID records are authoritative.

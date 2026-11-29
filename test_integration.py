@@ -604,26 +604,19 @@ asyncio.run(main())
         require("Condition met" in output, output)
         await tools.bash("pkill -f '[h]ttp.server 8767'", **ctx)
 
-    async def change_state(action, target):
+    async def require_sandbox_state(expected):
         async with httpx.AsyncClient() as client:
             sandbox = await _find_sandbox(tools.valves, TEST_EMAIL, client)
-            require(sandbox["persistent"] is True, "Test sandbox is not persistent")
-            url = _api(tools.valves, f"/sandboxes/{sandbox['id']}")
-            response = await client.post(f"{url}/{action}", headers=_headers(tools.valves), timeout=30)
-            response.raise_for_status()
-            for _ in range(60):
-                response = await client.get(url, headers=_headers(tools.valves), timeout=30)
-                response.raise_for_status()
-                if response.json().get("status") == target:
-                    return
-                await asyncio.sleep(1)
-            raise AssertionError(f"Test sandbox did not reach {target}")
+        require(sandbox["status"] == expected, f"Expected {expected}, got {sandbox['status']}")
+        return sandbox
 
     async def everything_survives_pause():
         output = await tools.bash(
             "nohup sh -c 'while :; do date +%s > /tmp/tick; sleep 1; done' >/dev/null 2>&1 & echo $! > /tmp/ticker", **ctx)
         require("Exit code:" not in output, output)
-        await change_state("pause", "paused")
+        output = await tools.pause(__user__=user, __event_emitter__=emitter)
+        require(output.startswith("Sandbox paused."), output)
+        await require_sandbox_state("paused")
         output = await tools.bash("sleep 3; kill -0 $(cat /tmp/ticker) && echo ticking; cat /tmp/tick; date +%s", **ctx)
         require("resumed from pause" in output and "ticking" in output, output)
         tick, now = map(int, output.split()[-2:])
@@ -633,17 +626,21 @@ asyncio.run(main())
 
     async def observe_after_cold_boot(observe, *args):
         # Proxy authentication can briefly flap after Daytona reports Running.
-        # Retry only read-only observations and only for that provider response.
+        # Retry only read-only observations. The toolbox readiness probe can
+        # turn the same proxy failure into Lathe's workspace preparation error.
         deadline = time.monotonic() + 30
         while True:
             output = await observe(*args, **ctx)
-            if ('API error: HTTP 401' not in output or '"source":"DAYTONA_PROXY"' not in output
-                    or time.monotonic() >= deadline):
+            proxy_auth_failed = 'API error: HTTP 401' in output and '"source":"DAYTONA_PROXY"' in output
+            workspace_not_ready = "Sandbox was started but its workspace could not be prepared." in output
+            if not (proxy_auth_failed or workspace_not_ready) or time.monotonic() >= deadline:
                 return output
             await asyncio.sleep(1)
 
     async def workspace_survives_stop():
-        await change_state("stop", "stopped")
+        output = await tools.stop(__user__=user, __event_emitter__=emitter, __event_call__=confirmed)
+        require(output.startswith("Sandbox stopped."), output)
+        await require_sandbox_state("stopped")
         output = await observe_after_cold_boot(tools.read, test_file)
         require(canary in output and "OMEGA" in output, output)
         # Files and durable session history survive, but Python memory does not.
@@ -652,32 +649,27 @@ asyncio.run(main())
         output = await reloaded.interpret("print('contract_value' in globals())", **ctx)
         require("session was reset" in output and output.rstrip().endswith("False"), output)
 
-    async def restart_keeps_sandbox_and_disk():
-        async with httpx.AsyncClient() as client:
-            before = await _find_sandbox(tools.valves, TEST_EMAIL, client)
-
-        for action, status in (("restart", "running"), ("pause", "paused"), ("stop", "stopped")):
-            output = await tools.bash("touch /dev/shm/lathe-restart-probe", **ctx)
-            require(not output.startswith("Error:"), output)
-            if status != "running":
-                await change_state(action, status)
-            output = await tools.restart(__user__=user, __event_emitter__=emitter, __event_call__=confirmed)
-            require(output.startswith("Sandbox restarted."), output)
-            async with httpx.AsyncClient() as client:
-                after = await _find_sandbox(tools.valves, TEST_EMAIL, client)
-            require(after["id"] == before["id"], "Restart replaced the sandbox")
-            for key in ("cpu", "memory_mib", "disk_max_mib"):
-                require(after[key] == before[key], f"Restart changed {key}")
-            # Daytona rearms deadlines and updates activity timestamps on boot.
-            for key in ("idle_expiry_seconds", "on_idle_timeout", "timeout_seconds", "on_timeout", "wake_on_request"):
-                require(after["lifecycle_policy"].get(key) == before["lifecycle_policy"].get(key),
-                        f"Restart changed lifecycle policy setting {key}")
-            output = await observe_after_cold_boot(tools.read, test_file)
-            require(canary in output and "OMEGA" in output, output)
-            output = await observe_after_cold_boot(
-                tools.bash, "test ! -e /dev/shm/lathe-restart-probe && echo memory-cleared",
-            )
-            require(output.rstrip().endswith("memory-cleared"), output)
+    async def stop_paused_keeps_sandbox_and_disk():
+        output = await tools.bash("touch /dev/shm/lathe-stop-probe", **ctx)
+        require(not output.startswith("Error:"), output)
+        before = await require_sandbox_state("running")
+        output = await tools.pause(__user__=user, __event_emitter__=emitter)
+        require(output.startswith("Sandbox paused."), output)
+        await require_sandbox_state("paused")
+        output = await tools.stop(__user__=user, __event_emitter__=emitter, __event_call__=confirmed)
+        require(output.startswith("Sandbox stopped."), output)
+        after = await require_sandbox_state("stopped")
+        for key in ("id", "cpu", "memory_mib", "disk_max_mib"):
+            require(after[key] == before[key], f"Stop changed {key}")
+        for key in ("idle_expiry_seconds", "on_idle_timeout", "timeout_seconds", "on_timeout", "wake_on_request"):
+            require(after["lifecycle_policy"].get(key) == before["lifecycle_policy"].get(key),
+                    f"Stop changed lifecycle policy setting {key}")
+        output = await observe_after_cold_boot(tools.read, test_file)
+        require(canary in output and "OMEGA" in output, output)
+        output = await observe_after_cold_boot(
+            tools.bash, "test ! -e /dev/shm/lathe-stop-probe && echo memory-cleared",
+        )
+        require(output.rstrip().endswith("memory-cleared"), output)
 
     async def disabled_auto_create_is_respected():
         output = await tools.destroy(
@@ -700,7 +692,7 @@ asyncio.run(main())
         # than reporting a cascade of failures against a broken fixture.
         for name, scenario in [
             ("core tool roundtrip", core_tool_roundtrip),
-            ("confirmed restart from running, paused and stopped keeps ID, disk and policy", restart_keeps_sandbox_and_disk),
+            ("confirmed stop from paused keeps ID, disk and policy", stop_paused_keeps_sandbox_and_disk),
             ("view tool roundtrip", view_tool_roundtrip),
             ("onboarding and persistent interpreter", onboarding_and_interpreter),
             ("independent toolkit workers share interpreter identity", multiworker_interpreter),

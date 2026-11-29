@@ -2,10 +2,10 @@
 title: Lathe
 author: Adam Smith
 author_url: https://adamsmith.as
-description: Coding agent tools (lathe, bash, read, write, edit, glob, grep, view, show, peek, poke, interpret, onboard, expose, restart, destroy) backed by per-user sandbox VMs with transparent lifecycle management.
+description: Coding agent tools (lathe, bash, read, write, edit, glob, grep, view, show, peek, poke, interpret, onboard, expose, pause, stop, destroy) backed by per-user sandbox VMs with transparent lifecycle management.
 required_open_webui_version: 0.12.0
 requirements: httpx, pydantic>=2, cachetools, PyYAML
-version: 2.1.0
+version: 2.1.1
 licence: MIT
 """
 
@@ -4166,57 +4166,109 @@ async def _ensure_sandbox(valves, email: str, client: httpx.AsyncClient, emitter
 # ── Tools class (only public methods are visible to OWUI) ───────────
 
 
-async def _restart_target(valves, email: str, sandbox_id: str, client: httpx.AsyncClient) -> dict:
+async def _standby_target(valves, email: str, sandbox_id: str, client: httpx.AsyncClient) -> dict:
     sandbox = await _get_live_sandbox(valves, sandbox_id, client)
     if sandbox is None or (sandbox.get("labels") or {}).get(valves.deployment_label) != email:
         raise RuntimeError("The selected sandbox is no longer associated with your account.")
     return sandbox
 
 
-async def _boot_for_restart(valves, email: str, sandbox_id: str, action: str, client: httpx.AsyncClient) -> dict:
+async def _transition_sandbox(valves, email: str, sandbox_id: str, action: str,
+                              target: str, client: httpx.AsyncClient) -> None:
+    source = "paused" if action == "resume" else "running"
+    progress = {
+        "resume": {"queued", "pending", "assigned", "booting"},
+        "pause": {"pausing"},
+        "stop": {"stopping"},
+    }[action]
     response = await client.post(
         _api(valves, f"/sandboxes/{sandbox_id}/{action}"), headers=_headers(valves), timeout=30.0,
     )
-    response.raise_for_status()
+    conflict = response.status_code == 409
+    if not conflict:
+        response.raise_for_status()
 
-    # The accepted operation transitions the authoritative record before the
-    # response. A later running record can be the first one we see on a fast boot.
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
-        sandbox = await _restart_target(valves, email, sandbox_id, client)
+        sandbox = await _standby_target(valves, email, sandbox_id, client)
         status = sandbox["status"]
-        if status == "running":
-            return sandbox
-        if status not in _SANDBOX_WAIT_STATES and status not in ("paused", "stopped"):
-            raise RuntimeError(f"Daytona {action} did not reach running (status: {status}).")
+        if status == target:
+            return
+        if status in progress:
+            source = None
+        elif conflict:
+            raise RuntimeError(f"Daytona refused {action} while the sandbox is {status}. Retry when stable or ask your administrator.")
+        elif status != source:
+            raise RuntimeError(f"Daytona {action} did not reach {target} (status: {status}).")
         await asyncio.sleep(1)
-    raise RuntimeError(f"Daytona accepted {action}, but the sandbox did not reach running within 120 seconds.")
+    raise RuntimeError(f"Daytona accepted {action}, but the sandbox did not reach {target} within 120 seconds.")
 
 
-async def _wait_for_restarted_toolbox(valves, sandbox: dict, client: httpx.AsyncClient) -> bool:
-    proxy = sandbox.get("toolbox_proxy_url") or ""
-    base = valves.daytona_proxy_url or (proxy if proxy.startswith("https://") else "")
-    if not base:
-        return False
-    url = f"{base.rstrip('/')}/{sandbox['id']}/processes"
-    deadline = time.monotonic() + 30
-    consecutive = 0
-    while time.monotonic() < deadline:
-        try:
-            response = await client.get(
-                url, params={"state": "running"}, headers=_headers(valves), timeout=4.0,
-            )
-            response.raise_for_status()
-        except httpx.HTTPError:
-            consecutive = 0
-        else:
-            # The proxy can alternate between success and a stale 401 just after
-            # a reboot. Look for stable access without running anything in the guest.
-            consecutive += 1
-            if consecutive == 3:
-                return True
-        await asyncio.sleep(2)
-    return False
+async def _put_sandbox_on_standby(valves, user: dict, action: str, emitter, confirm=None) -> str:
+    stopping = action == "stop"
+    target = "stopped" if stopping else "paused"
+    if stopping and not confirm:
+        return "Error: cannot confirm stop. Use the chat UI for interactive confirmation."
+
+    try:
+        email = _get_email(user)
+        if not valves.daytona_api_key:
+            return "Error: Daytona API key not configured."
+        if not valves.deployment_label:
+            return "Error: Deployment label not configured."
+
+        async with httpx.AsyncClient() as client:
+            sandbox = await _find_sandbox(valves, email, client)
+            if sandbox is None:
+                if not valves.auto_create_sandbox:
+                    return _sandbox_missing_message(valves, email)
+                return "No sandbox found. Use a regular sandbox tool to create one."
+
+            status = sandbox["status"]
+            if status == target or status == "stopped":
+                return f"Sandbox is already {status}. The next sandbox tool call will wake it."
+            if sandbox.get("persistent") is not True:
+                return f"Error: {action} requires a persistent sandbox."
+            if status in _SANDBOX_WAIT_STATES:
+                return f"Error: Sandbox is {status}. Retry {action} when its current transition finishes."
+            if status != "running" and not (stopping and status == "paused"):
+                return f"Error: Cannot {action} a sandbox in state {status}. Ask your administrator to inspect it."
+
+            sid = sandbox["id"]
+            if stopping:
+                confirmed = await confirm({
+                    "type": "confirmation",
+                    "data": {
+                        "title": "Stop sandbox?",
+                        "message": (
+                            f"Stop sandbox {sid}? Disk files and settings are kept. Running processes, "
+                            "interpreter state, and unsaved work in memory will be lost across all chats. "
+                            "If paused, the sandbox will briefly resume before stopping."
+                        ),
+                    },
+                })
+                if not confirmed:
+                    return "Stop cancelled by user."
+
+                # Bind confirmation to this sandbox even if its association changes.
+                status = (await _standby_target(valves, email, sid, client))["status"]
+                if status == "stopped":
+                    return "Sandbox is already stopped. The next sandbox tool call will start it."
+                if status not in ("running", "paused"):
+                    return f"Error: Sandbox changed to {status} during confirmation. Retry when stable."
+
+            if stopping and status == "paused":
+                await _emit(emitter, "Resuming the paused sandbox so it can stop...")
+                await _transition_sandbox(valves, email, sid, "resume", "running", client)
+            await _emit(emitter, "Stopping sandbox..." if stopping else "Pausing sandbox...")
+            await _transition_sandbox(valves, email, sid, action, target, client)
+            await _emit(emitter, f"Sandbox {target}", done=True)
+            if stopping:
+                return "Sandbox stopped. Files and settings were kept; live state was cleared. The next sandbox tool call will cold-start it."
+            return "Sandbox paused. Files and live state were kept; work will resume on the next sandbox tool call."
+    except Exception as exc:
+        await _emit(emitter, f"Sandbox {action} failed", done=True)
+        return f"Error: {exc}"
 
 
 class Tools:
@@ -4950,8 +5002,11 @@ class Tools:
             - For a first app setup, consult the services manual and configured
               handbook when needed. After success, offer to save a skill; wait
               for an explicit yes ("continue" is not approval). Skills are never created automatically.
-            - restart keeps disk files but ends running processes and clears memory shared by all chats.
-              Use it only with user confirmation and when a fresh boot is needed.
+            - pause freezes work and keeps live state; use it when finished for now or waiting
+              for something outside the sandbox. Jobs inside the sandbox cannot make progress while paused.
+            - stop keeps disk files but clears live state across all chats and requires user
+              confirmation. To reboot, stop and then retry the sandbox tool you wanted to use.
+              The next sandbox tool call wakes a paused or stopped sandbox.
             - {sandbox_destroy_note}
 
             ## Read details only when needed
@@ -5057,75 +5112,32 @@ class Tools:
             f"Call lathe(manpage=\"overview\") for big-picture orientation."
         )
 
-    async def restart(
+    async def pause(
+        self,
+        __user__: dict = {},
+        __event_emitter__=None,
+    ) -> str:
+        """
+        Pause the existing sandbox now. Keeps disk files, memory and running
+        processes across chats. Work freezes until the next sandbox tool call.
+        """
+        return await _put_sandbox_on_standby(self.valves, __user__, "pause", __event_emitter__)
+
+    async def stop(
         self,
         __user__: dict = {},
         __event_emitter__=None,
         __event_call__=None,
     ) -> str:
         """
-        Boot the existing persistent sandbox afresh via Daytona. Keeps disk files
-        and settings but ends all running processes and clears in-memory state
-        across chats. Requires interactive user confirmation.
+        Stop the existing sandbox after interactive confirmation. Keeps disk
+        files and settings, but clears memory and ends processes across chats.
+        The next sandbox tool call cold-starts it. If paused, it briefly resumes
+        so Daytona can stop it. Does not require a working guest shell.
         """
-        if not __event_call__:
-            return "Error: cannot confirm restart. Use the chat UI for interactive confirmation."
-
-        try:
-            email = _get_email(__user__)
-            valves = self.valves
-            if not valves.daytona_api_key:
-                return "Error: Daytona API key not configured."
-            if not valves.deployment_label:
-                return "Error: Deployment label not configured."
-
-            async with httpx.AsyncClient() as client:
-                sandbox = await _find_sandbox(valves, email, client)
-                if sandbox is None:
-                    if not valves.auto_create_sandbox:
-                        return _sandbox_missing_message(valves, email)
-                    return "No sandbox found. Use a regular sandbox tool to create one."
-                if sandbox.get("persistent") is not True:
-                    return "Error: Restart requires a persistent sandbox."
-                if sandbox["status"] not in ("running", "paused", "stopped"):
-                    return f"Error: Sandbox is {sandbox['status']}. Restart requires running, paused, or stopped."
-
-                sid = sandbox["id"]
-                confirmed = await __event_call__({
-                    "type": "confirmation",
-                    "data": {
-                        "title": "Restart sandbox?",
-                        "message": (
-                            f"Restart sandbox {sid}? Disk files and settings are kept. Running processes, "
-                            "interpreter state, and unsaved work in memory will be lost across all chats. "
-                            "If paused, the sandbox will briefly resume before restarting."
-                        ),
-                    },
-                })
-                if not confirmed:
-                    return "Restart cancelled by user."
-
-                # Recheck the confirmed ID. Never act on a replacement sandbox.
-                sandbox = await _restart_target(valves, email, sid, client)
-                status = sandbox["status"]
-                if status not in ("running", "paused", "stopped"):
-                    return f"Error: Sandbox changed to {status} during confirmation. Retry when stable."
-
-                await _emit(__event_emitter__, "Restarting sandbox...")
-                if status == "paused":
-                    await _boot_for_restart(valves, email, sid, "resume", client)
-                action = "start" if status == "stopped" else "restart"
-                running = await _boot_for_restart(valves, email, sid, action, client)
-                await _emit(__event_emitter__, "Sandbox restarted; checking toolbox access...")
-                ready = await _wait_for_restarted_toolbox(valves, running, client)
-                await _emit(__event_emitter__, "Sandbox restarted", done=True)
-                result = "Sandbox restarted. Disk files and settings were kept; prior processes and memory are gone."
-                if not ready:
-                    result += " The toolbox is still unavailable or unstable. If it does not recover, contact your administrator."
-                return result
-        except Exception as exc:
-            await _emit(__event_emitter__, "Restart failed", done=True)
-            return f"Error: {exc}"
+        return await _put_sandbox_on_standby(
+            self.valves, __user__, "stop", __event_emitter__, __event_call__,
+        )
 
     async def destroy(
         self,

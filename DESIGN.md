@@ -127,9 +127,10 @@ Deployments that use externally managed sandboxes can disable creation and
 deletion independently. Retention is a policy decision about other people's
 forgotten data, owned by an administrator's job outside Lathe.
 
-An explicit, confirmed restart uses the provider control plane. It keeps the
-same sandbox and disk while discarding live processes and memory. The operation
-does not depend on a working shell or require permission to delete.
+An explicit pause or confirmed stop uses the provider control plane. Pause
+freezes work and keeps memory; stop discards live processes and memory. Both
+keep the same sandbox and disk. The next tool that needs the sandbox wakes it,
+so rebooting is a stop followed by the original task.
 
 `interpret` deliberately retains conversation-scoped Python state. Native
 subagents share the user's filesystem but have their own chat identities and
