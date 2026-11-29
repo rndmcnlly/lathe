@@ -12,3 +12,6 @@ preview-wrapper/.wrangler/
 # Demo video — captured output
 demo-video/out/
 monitor-artifacts/
+
+# AX playtest raw transcripts (tool output, model reasoning)
+ax/runs/

@@ -151,6 +151,7 @@ function applicationCookies(response, expected) {
   assert.deepEqual(response.headers.getSetCookie(), [`application=${expected}; Path=/`]);
 }
 
+// lathe:private-means-owner-only, lathe:public-is-explicit, lathe:apps-work-behind-wrapper
 test("workerd HTTP: private identity gate, host-bound state/session, and cookie isolation", { timeout: 20000 }, async (t) => {
   const f = await fixture(t);
   const privatePreview = await f.register();
@@ -187,6 +188,7 @@ test("workerd HTTP: private identity gate, host-bound state/session, and cookie 
   assert.equal((await f.dispatch(publicPreview.url)).status, 200);
 });
 
+// lathe:private-means-owner-only, lathe:upstream-headers-for-apps, lathe:apps-work-behind-wrapper
 test("workerd WebSocket: gated real upgrade, injected headers, sanitized cookies, and frame forwarding", { timeout: 20000 }, async (t) => {
   const f = await fixture(t);
   for (const access of ["public", "private"]) {
@@ -222,6 +224,7 @@ test("workerd WebSocket: gated real upgrade, injected headers, sanitized cookies
   }
 });
 
+// lathe:lease-enforced, lathe:private-means-owner-only
 test("workerd KV: short remaining leases can sign in without extending authorization", { timeout: 20000 }, async (t) => {
   const f = await fixture(t);
   const registration = await f.register();
@@ -249,6 +252,7 @@ test("workerd KV: short remaining leases can sign in without extending authoriza
   assert.equal(f.requests.length, 1);
 });
 
+// lathe:lease-enforced
 test("workerd KV actually expires registration, state, and session; rejects sub-minute TTLs", { timeout: 90000 }, async (t) => {
   const f = await fixture(t);
   await assert.rejects(f.kv.put("invalid-ttl", "value", { expirationTtl: 30 }), /60/);

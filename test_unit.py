@@ -5,6 +5,7 @@ its files and state. Live Daytona and OWUI checks remain explicit scripts.
 """
 
 import __future__
+import importlib.abc
 import asyncio
 import base64
 from contextlib import asynccontextmanager
@@ -149,6 +150,94 @@ def module(request, monkeypatch):
     return module
 
 
+@pytest.mark.story("no-owui-storage-coupling", "upgrade-keeps-sandboxes")
+async def test_loading_and_configuring_touch_neither_open_webui_nor_daytona(monkeypatch):
+    # Installing or replacing the source (a fresh exec, as Open WebUI does on
+    # upload) imports nothing from Open WebUI and contacts no sandbox; neither
+    # do valve changes or reading the manual. Real HTTP is refused suite-wide.
+    class NoOpenWebUI(importlib.abc.MetaPathFinder):
+        def find_spec(self, name, path=None, target=None):
+            if name == "open_webui" or name.startswith("open_webui."):
+                raise ImportError(f"Lathe imported {name}")
+            return None
+    monkeypatch.setattr(sys, "meta_path", [NoOpenWebUI(), *sys.meta_path])
+    for name in [m for m in sys.modules if m == "open_webui" or m.startswith("open_webui.")]:
+        monkeypatch.delitem(sys.modules, name)
+    fresh = ModuleType("lathe_upgrade_test")
+    monkeypatch.setitem(sys.modules, fresh.__name__, fresh)
+    exec(compile(Path(lathe.__file__).read_text(), lathe.__file__, "exec"), fresh.__dict__)
+    replaced = fresh.Tools()
+    replaced.valves.daytona_api_key, replaced.valves.deployment_label = "test-key", "test"
+    replaced.valves.idle_pause_minutes = 5
+    replaced.UserValves(env_vars='{"TOKEN":"x"}')
+    assert "bash(" in await replaced.lathe()
+    assert "version" in await replaced.lathe("version")
+
+
+@pytest.mark.story("still-running-shown-on-return", "small-agent-copes")
+def test_orientation_lists_what_is_still_running(tmp_path):
+    # The real orientation script, run on this host against a fake /proc and
+    # job sidecars: a returning agent learns what earlier work left running.
+    ephemeral, proc = tmp_path / "lathe", tmp_path / "proc"
+    def job(name, pid, command, finished=False):
+        d = ephemeral / "cmd" / name
+        d.mkdir(parents=True)
+        (d / "pid").write_text(f"{pid}\n")
+        (d / "command").write_text(command)
+        if finished:
+            (d / "exit").write_text("0")
+    def process(pid, argv, *inodes):
+        (proc / str(pid) / "fd").mkdir(parents=True)
+        (proc / str(pid) / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
+        for fd, inode in enumerate(inodes):
+            os.symlink(f"socket:[{inode}]", proc / str(pid) / "fd" / str(fd))
+    process(101, ["bash"]) ; process(202, ["python3", "-m", "http.server", "8000"], "5001")
+    process(303, ["node", "dev.js"], "5002"); process(404, ["/usr/bin/daytona", "daemon"], "5003")
+    job("live", 101, "python3 -m http.server 8000 --bind 0.0.0.0")
+    job("done", 101, "make all", finished=True)
+    job("stale", 999, "sleep 600")  # pid gone: the sandbox was stopped since
+    (proc / "net").mkdir()
+    header = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+    row = "   {n}: {addr}:{port:04X} 00000000:0000 {st} 00000000:00000000 00:00000000 00000000  1000 0 {inode} 1\n"
+    (proc / "net" / "tcp").write_text(header
+        + row.format(n=0, addr="00000000", port=8000, st="0A", inode=5001)
+        + row.format(n=1, addr="0100007F", port=5173, st="0A", inode=5002)
+        + row.format(n=2, addr="00000000", port=2280, st="0A", inode=5003)
+        + row.format(n=3, addr="0100007F", port=40000, st="01", inode=5004))  # established, not listening
+    script = lathe._build_snapshot_script(str(tmp_path / "work"), str(ephemeral), str(proc))
+    out = subprocess.run([sys.executable, "-c", script], text=True, capture_output=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    rendered = lathe._render_context(out.stdout)
+    running = rendered.split("# Still running in this sandbox", 1)[1].split("---", 1)[0]
+    assert "CMD=live" in running and "python3 -m http.server 8000 --bind 0.0.0.0" in running
+    assert "CMD=done" not in running and "CMD=stale" not in running
+    assert "port 8000 (all interfaces): python3 -m http.server 8000" in running
+    assert "port 5173 (loopback only): node dev.js" in running
+    assert "2280" not in running and "40000" not in running
+    # With nothing running, it says so rather than staying silent.
+    empty = subprocess.run([sys.executable, "-c", lathe._build_snapshot_script(
+        str(tmp_path / "work"), str(tmp_path / "none"), str(tmp_path / "noproc"))],
+        text=True, capture_output=True, timeout=30)
+    assert "No Lathe background jobs or listening services." in lathe._render_context(empty.stdout)
+
+
+@pytest.mark.story("project-context-on-request", "small-agent-copes")
+def test_onboarding_states_absent_instructions_and_skills(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    out = subprocess.run([sys.executable, "-c", lathe._build_onboard_script(str(tmp_path / "project"))],
+                         text=True, capture_output=True, timeout=30, env={**os.environ})
+    rendered = lathe._render_context(out.stdout)
+    assert f"No AGENTS.md at {tmp_path / 'project' / 'AGENTS.md'}" in rendered
+    assert "No skills found" in rendered
+    (tmp_path / "project").mkdir()
+    (tmp_path / "project" / "AGENTS.md").write_text("Use tabs.")
+    out = subprocess.run([sys.executable, "-c", lathe._build_onboard_script(str(tmp_path / "project"))],
+                         text=True, capture_output=True, timeout=30, env={**os.environ})
+    rendered = lathe._render_context(out.stdout)
+    assert "Use tabs." in rendered and "No AGENTS.md" not in rendered
+
+
 @pytest.mark.story("schema-is-the-contract", "loads-as-owui-loads-it")
 def test_tools_interface(module):
     methods = dict(inspect.getmembers(module.Tools(), inspect.ismethod))
@@ -170,7 +259,7 @@ def test_tools_interface(module):
         assert "__user__" in params and "__event_emitter__" in params
         if name not in {"lathe", "destroy", "pause", "stop"}:
             assert "__chat_id__" in params, name
-    for name in ("destroy", "stop"):
+    for name in ("destroy", "stop", "expose"):
         assert "__event_call__" in inspect.signature(methods[name]).parameters
 
 
@@ -555,20 +644,30 @@ def test_create_overrides_cannot_replace_identity(key):
     assert lathe._parse_create_overrides('{"cpu":2}') == {"cpu": 2}
 
 
-@pytest.mark.story("failure-never-looks-like-success", "secrets-are-agent-visible")
-def test_bash_script_preserves_environment_and_failure(tmp_path):
+@pytest.mark.parametrize("command", [
+    'printf "%s" "$SECRET"; false; printf " after"',  # a failure does not stop the script
+    'printf "%s" "$SECRET"; false | true',             # no pipefail
+    'printf "%s" "$SECRET"; true; false',              # the last command's status wins
+    'printf "%s" "$SECRET"; exit 3',
+    'set -euo pipefail; printf "%s" "$SECRET"; false; printf " not reached"',  # opt in
+])
+@pytest.mark.story("failure-never-looks-like-success", "secrets-are-agent-visible", "commands-run-as-written")
+def test_bash_script_runs_like_plain_bash_and_preserves_environment(tmp_path, command):
+    # Agents trained in other harnesses expect `bash -c` semantics; plain bash
+    # is the oracle for both the exit status and the output.
     value = "it's $HOME `whoami`\n世界"
     pairs = lathe._parse_env_vars(json.dumps({"SECRET": value}))
     script = lathe._build_bash_script(
-        'printf "%s" "$SECRET"; false; printf should-not-run', pairs,
+        command, pairs,
         str(tmp_path / "pid"), str(tmp_path / "log"), str(tmp_path / "keep"),
         str(tmp_path / "lease"))
     script_path = tmp_path / "wrapper"
     script_path.write_text(script)
     result = subprocess.run(["bash", str(script_path)], text=True, capture_output=True, timeout=10)
-    assert result.returncode != 0
-    assert result.stdout == value
-    assert (tmp_path / "log").read_text() == value
+    expected = subprocess.run(["bash", "-c", command], text=True, capture_output=True, timeout=10,
+                              env={**os.environ, "SECRET": value})
+    assert (result.returncode, result.stdout) == (expected.returncode, expected.stdout)
+    assert (tmp_path / "log").read_text() == expected.stdout
     assert not script_path.exists()
     assert (tmp_path / "keep").read_text() == ""
     assert (tmp_path / "lease").is_file()
@@ -983,7 +1082,7 @@ def test_skill_catalog_scopes_precedence_and_read_only_discovery(tmp_path, build
     assert str(project) in cold
     if build_script is lathe._build_onboard_script:
         assert "project instructions" in cold
-    assert "# Available Skills" not in cold
+    assert "No skills found" in cold and "- **" not in cold  # absence stated, nothing listed
     assert not data.exists()
 
     # Old bundles and other applications' skill stores are not discovery roots.
@@ -1680,6 +1779,43 @@ async def test_stale_discovery_never_selects_sandbox(tools, transport, status, c
         with pytest.raises(RuntimeError, match="provision externally"):
             await lathe._ensure_sandbox(tools.valves, USER["email"], client)
     assert calls == [SEARCH, GET]
+
+
+@pytest.mark.parametrize("deployment,email,expected", [
+    ("chat.a.test", "alice@example.test", "a-alice"),
+    ("chat.a.test", "bob@example.test", "a-bob"),
+    ("chat.b.test", "alice@example.test", "b-alice"),
+    ("chat.b.test", "carol@example.test", None),
+])
+@pytest.mark.story("users-cannot-reach-each-other", "deployments-share-account")
+async def test_shared_account_lookup_selects_only_this_owner_in_this_deployment(tools, transport, deployment, email, expected):
+    # One Daytona account, two deployments, several owners. The index is lax
+    # (returns every sandbox whatever the filter), so only Lathe's own checks
+    # of the authoritative per-ID record keep owners and deployments apart.
+    fleet = {
+        "a-alice": {"chat.a.test": "alice@example.test"},
+        "a-bob": {"chat.a.test": "bob@example.test"},
+        "b-alice": {"chat.b.test": "alice@example.test"},
+        "a-carol-search-only": {"chat.a.test": "carol@example.test"},
+    }
+    # The index claims carol owns a sandbox in deployment b; its record disagrees.
+    index = {**fleet, "a-carol-search-only": {"chat.b.test": "carol@example.test"}}
+    tools.valves.deployment_label = deployment
+    fetched = []
+
+    def handler(request):
+        if request.url.path == "/sandboxes/search":
+            assert json.loads(request.url.params["labels"]) == {deployment: email}
+            return listing(*({"id": sid, "status": "running", "labels": labels} for sid, labels in index.items()))
+        sid = request.url.path.rsplit("/", 1)[1]
+        fetched.append(sid)
+        return httpx.Response(200, json={"id": sid, "status": "running", "labels": fleet[sid]})
+
+    async with httpx.AsyncClient(transport=transport(handler)) as client:
+        found = await lathe._find_sandbox(tools.valves, email, client)
+    assert (found and found["id"]) == expected
+    # Records the index already shows as someone else's are never even fetched.
+    assert all(index[sid].get(deployment, email) == email for sid in fetched)
 
 
 @pytest.mark.story("never-touch-what-it-does-not-own")
@@ -2470,11 +2606,61 @@ async def test_argument_errors_report_every_field(tools, monkeypatch, command, a
 @pytest.mark.story("decision-time-schema-sufficient")
 def test_decision_time_descriptions_carry_browser_signatures():
     for method, registry in (("peek", lathe._PEEK_COMMANDS), ("poke", lathe._POKE_COMMANDS)):
-        doc = inspect.getdoc(getattr(lathe.Tools, method))
+        # Open WebUI sends the docstring up to the first :param as the live
+        # description; signatures must be there, not in stored :param text.
+        doc = re.split(":(param|return)", inspect.getdoc(getattr(lathe.Tools, method)), maxsplit=1)[0]
         for command in registry:
             if command.startswith("page."):
                 assert f"{command} {lathe._arg_signature(command)}" in doc
         assert len(doc) < 2000
+
+
+@pytest.mark.story("computer-use-off-when-unfit")
+async def test_computer_use_off_refuses_before_io_and_leaves_the_manuals(module, monkeypatch):
+    context = AsyncMock(side_effect=AssertionError("turned-off computer use reached I/O"))
+    monkeypatch.setattr(module, "_tool_context", context)
+    tools = module.Tools()
+    tools.valves = tools.Valves(allow_computer_use=False)
+    for result in (await tools.peek("page.list"), await tools.poke("page.open", {"url": "https://example.org"}),
+                   await tools.expose("vnc", "private"), await tools.lathe("computer")):
+        assert result.startswith("Error:") and "turned off" in result
+    context.assert_not_called()
+    overview, services = await tools.lathe(), await tools.lathe("services")
+    assert "peek(" not in overview and "poke(" not in overview and '"computer"' not in overview
+    assert 'poke(command="start")' not in services
+    assert "computer" not in await tools.lathe("nonexistent")
+    # HTTP previews are unaffected.
+    assert (await tools.expose("http:8000", "nope")).startswith("Error: access must be")
+    # Valves mutated in place (no assignment hook) still refuse at call time.
+    mutated = module.Tools()
+    mutated.valves.allow_computer_use = False
+    for result in (await mutated.peek("page.list"), await mutated.poke("page.list"),
+                   await mutated.expose("vnc", "private")):
+        assert result.startswith("Error:") and "turned off" in result
+    context.assert_not_called()
+
+
+@pytest.mark.story("computer-use-off-when-unfit", "decision-time-schema-sufficient")
+async def test_open_webui_request_path_shrinks_computer_descriptions_live(module):
+    # As in Open WebUI's get_tools: the parameter schema was stored at install
+    # from a fresh instance; each request assigns valves, then reads the
+    # description from the live method's docstring up to the first :param.
+    def description(tools, name):
+        return re.split(":(param|return)", getattr(tools, name).__doc__, maxsplit=1)[0]
+    installed = module.Tools()
+    full = {name: description(installed, name) for name in ("peek", "poke")}
+    params = {name: list(inspect.signature(getattr(installed, name)).parameters) for name in full}
+    installed.valves = installed.Valves(allow_computer_use=False)
+    for name in full:
+        live = getattr(installed, name)
+        assert len(description(installed, name)) < len(full[name]) / 4
+        assert "page.open" not in description(installed, name)
+        assert list(inspect.signature(live).parameters) == params[name]  # stored schema still binds
+        typing.get_type_hints(live)
+        assert (await live(command="page.list", __user__=USER)).startswith("Error:")
+    installed.valves = installed.Valves()
+    assert {name: description(installed, name) for name in full} == full
+    assert "parameter 'command'" in await installed.peek(7)  # the real tool again, validating
 
 
 class FakeCDPSession:
@@ -3093,7 +3279,7 @@ async def test_vnc_preview_uses_existing_policy_and_landing_path(tools, sandbox,
         assert registration["access"] == access and registration["owner"]["email"] == USER["email"]
         return httpx.Response(200, json={"url": "https://protected.test/", "expires_at": "2099-01-01T00:00:00Z"})
     http(handler)
-    result = await tools.expose("vnc", access, __user__=USER)
+    result = await tools.expose("vnc", access, __user__=USER, __event_call__=AsyncMock(return_value=True))
     assert "/vnc.html?" in result and "path=websockify" in result
     assert "logged-in accounts" in result
     assert ("secret-token" in result) is not wrapped
@@ -3115,10 +3301,25 @@ async def test_vnc_does_not_start_desktop_or_downgrade_private(tools, sandbox, h
     bridge = process()
     http(lambda r: httpx.Response(200, json=bridge if r.method == "POST" else {"status": "active"}))
     result = await tools.expose("vnc", "private", __user__=USER)
-    assert result.startswith("Error:") and "no direct URL" in result
+    assert result.startswith("Error:") and "no private preview service" in result and "https://" not in result
     bridge = process("this sandbox image has no noVNC bridge", 1)
-    result = await tools.expose("vnc", "public", __user__=USER)
+    result = await tools.expose("vnc", "public", __user__=USER, __event_call__=AsyncMock(return_value=True))
     assert result.startswith("Error:") and "no noVNC bridge" in result and "https://" not in result
+
+
+@pytest.mark.parametrize("wrapper_url,key,cause", [
+    ("", "", "no private preview service"),                       # nothing configured
+    ("http://wrapper.test/register", "key", "misconfigured"),     # plaintext endpoint
+    ("https://wrapper.test/register", "", "misconfigured"),       # half configured
+])
+@pytest.mark.story("private-means-owner-only", "small-agent-copes")
+async def test_private_preview_failure_names_its_cause(tools, sandbox, http, wrapper_url, key, cause):
+    # The playtest's model recovered only after a 2.4k-token manual read,
+    # because both causes produced one generic message (#132).
+    tools.valves.preview_wrapper_url, tools.valves.preview_wrapper_key = wrapper_url, key
+    http(lambda request: httpx.Response(201, json=process("reachable")))
+    result = await tools.expose("http:5000", "private", __user__=USER)
+    assert result.startswith("Error:") and cause in result and "https://" not in result
 
 
 def only_checked_listener(calls):
@@ -3135,7 +3336,7 @@ def preview(tools, sandbox, http):
 
     async def invoke(payload=None, status=200, target="http:5000", user=USER,
                      access="private", tag="", setup_failure=False, upstream_headers=None,
-                     acknowledged=False):
+                     acknowledged=False, confirm=True):
         calls, events = [], []
         async def emit(event):
             events.append(event)
@@ -3163,9 +3364,11 @@ def preview(tools, sandbox, http):
         http(handler)
         result = await tools.expose(target, access, tag, upstream_headers=upstream_headers or {},
                                     public_headers_acknowledged=acknowledged,
-                                    __user__=user, __event_emitter__=emit)
+                                    __user__=user, __event_emitter__=emit,
+                                    __event_call__=AsyncMock(return_value=confirm))
         return result, calls, json.dumps(events)
-    return SimpleNamespace(invoke=invoke, upstream=upstream, protected=protected, secret=secret, good=good)
+    return SimpleNamespace(invoke=invoke, upstream=upstream, protected=protected, secret=secret, good=good,
+                           tools=tools)
 
 
 @pytest.mark.parametrize("access", ["public", "private"])
@@ -3178,8 +3381,10 @@ async def test_unreachable_service_never_mints_a_preview(tools, sandbox, http, a
         calls.append(request.url.path)
         return httpx.Response(201, json=process(state + "\n"))
     http(handler)
-    result = await tools.expose("http:5000", access, __user__=USER)
+    confirm = AsyncMock(return_value=True)
+    result = await tools.expose("http:5000", access, __user__=USER, __event_call__=confirm)
     assert result.startswith("Error:") and message in result and "https://" not in result
+    confirm.assert_not_called()  # nobody is asked to publish a dead service
     assert calls == ["/sb/processes"]
 
 
@@ -3191,7 +3396,7 @@ async def test_broken_listener_check_does_not_block_exposure(tools, sandbox, htt
             return httpx.Response(201, json={"url": "https://signed.test/"})
         return failure
     http(handler)
-    result = await tools.expose("http:5000", "public", __user__=USER)
+    result = await tools.expose("http:5000", "public", __user__=USER, __event_call__=AsyncMock(return_value=True))
     assert result.splitlines()[0] == "Service URL: https://signed.test/"
 
 
@@ -3348,7 +3553,8 @@ async def test_acknowledgement_needed_only_for_public_injection(module, monkeypa
     context = AsyncMock(return_value="accepted")
     monkeypatch.setattr(module, "_tool_context", context)
     result = await module.Tools().expose("http:5000", access, upstream_headers=headers,
-                                         public_headers_acknowledged=acknowledged)
+                                         public_headers_acknowledged=acknowledged,
+                                         __event_call__=AsyncMock(return_value=True))
     assert result == "accepted"
     context.assert_awaited_once()
 
@@ -3373,6 +3579,42 @@ async def test_invalid_upstream_headers_rejected_before_io(module, monkeypatch, 
     assert result.startswith("Error: upstream_headers")
     assert "credential-canary" not in result
     context.assert_not_called()
+
+
+@pytest.mark.story("public-consequence-told-to-person", "public-is-explicit")
+async def test_public_preview_without_a_way_to_ask_is_refused_before_io(module, monkeypatch):
+    context = AsyncMock(side_effect=AssertionError("unconfirmable public preview reached I/O"))
+    monkeypatch.setattr(module, "_tool_context", context)
+    for target in ("http:5000", "vnc"):
+        result = await module.Tools().expose(target, "public")
+        assert result.startswith("Error:") and "confirmation" in result and "Nothing was published" in result
+    context.assert_not_called()
+
+
+@pytest.mark.story("public-consequence-told-to-person", "public-is-explicit")
+async def test_public_preview_asks_the_person_before_publishing(preview):
+    # Declined: the listener was checked, but nothing was signed or registered.
+    result, calls, events = await preview.invoke(access="public", confirm=False)
+    assert "cancelled by the user" in result and "Nothing was published" in result
+    assert only_checked_listener(calls) and preview.upstream not in result
+
+    # The person, not only the agent, reads the consequence; header names but never values.
+    asked = []
+    async def confirm(event):
+        asked.append(event)
+        return True
+    preview.good["upstream_headers_applied"] = True
+    result = await preview.tools.expose("http:5000", "public", upstream_headers={"Authorization": "Bearer app-canary"},
+                                        public_headers_acknowledged=True, __user__=USER, __event_call__=confirm)
+    assert "Service URL:" in result and len(asked) == 1
+    message = asked[0]["data"]["message"]
+    assert asked[0]["type"] == "confirmation" and "Anyone who has the URL" in message
+    assert "Authorization" in message and "app-canary" not in message
+
+    # Private previews never ask.
+    never = AsyncMock(side_effect=AssertionError("private preview asked for confirmation"))
+    result = await preview.tools.expose("http:5000", "private", __user__=USER, __event_call__=never)
+    assert "Service URL:" in result
 
 
 @pytest.mark.parametrize("failure,status", [
