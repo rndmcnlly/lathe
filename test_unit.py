@@ -167,9 +167,10 @@ def test_tools_interface(module):
         assert actual == expected, name
         assert inspect.getdoc(method), name
         assert "__user__" in params and "__event_emitter__" in params
-        if name not in {"lathe", "destroy"}:
+        if name not in {"lathe", "destroy", "restart"}:
             assert "__chat_id__" in params, name
-    assert "__event_call__" in inspect.signature(methods["destroy"]).parameters
+    for name in ("destroy", "restart"):
+        assert "__event_call__" in inspect.signature(methods[name]).parameters
 
 
 @pytest.mark.parametrize("name,kwargs,location,expected,actual", [
@@ -1864,7 +1865,9 @@ async def test_truncated_tool_output_fails_closed(tools, transport, late):
             await lathe._run_sandbox_script(tools.valves, "sb", client, "pass", error_prefix="script failed")
 
 
-async def test_destroy_requires_consent_and_authoritative_completion(tools, http, clock):
+@pytest.mark.parametrize("auto_create", [True, False])
+async def test_destroy_requires_consent_and_authoritative_completion(tools, http, clock, auto_create):
+    tools.valves.auto_create_sandbox = auto_create
     calls = []
     responses = iter([
         listing(record()), httpx.Response(200, json=record()), httpx.Response(202),
@@ -1881,7 +1884,117 @@ async def test_destroy_requires_consent_and_authoritative_completion(tools, http
     assert calls == []
     result = await tools.destroy(__user__=USER, __event_call__=AsyncMock(return_value=True))
     assert result.startswith("Destroyed 1 sandbox")
+    assert ("will be created" in result) == auto_create
     assert calls == [SEARCH, GET, ("DELETE", "/sandboxes/sb"), GET, GET]
+
+
+@pytest.mark.parametrize("guidance", ["", "Delete it at https://api.bayleaf.dev/dashboard."])
+async def test_disabled_destroy_refuses_direct_calls_and_updates_overview(tools, guidance):
+    tools.valves.auto_create_sandbox = False
+    tools.valves.allow_sandbox_destroy = False
+    tools.valves.sandbox_destroy_disabled_message = guidance
+    confirm = AsyncMock(return_value=True)
+
+    result = await tools.destroy(__user__=USER, __event_call__=confirm)
+    confirm.assert_not_called()
+    assert "Sandbox deletion is disabled" in result
+    overview = await tools.lathe()
+    assert result in overview
+    assert "destroy()" not in overview
+    assert "provisioning is handled separately" in overview
+    if guidance:
+        assert guidance in result
+
+
+async def test_destroy_refuses_when_disabled_during_confirmation(tools):
+    async def confirm(_event):
+        tools.valves = tools.valves.model_copy(update={"allow_sandbox_destroy": False})
+        return True
+
+    result = await tools.destroy(__user__=USER, __event_call__=confirm)
+    assert "Sandbox deletion is disabled" in result
+
+
+@pytest.mark.parametrize("status,first_action", [
+    ("running", "restart"), ("paused", "resume"), ("stopped", "start"),
+])
+async def test_restart_uses_control_plane_and_waits_for_fresh_boot(tools, http, clock, status, first_action):
+    tools.valves.auto_create_sandbox = False
+    tools.valves.allow_sandbox_destroy = False
+    running = {**record(), "persistent": True}
+    original = {**running, "status": status}
+    confirmation = AsyncMock(return_value=True)
+    responses = [
+        (*SEARCH, listing(original)),
+        (*GET, httpx.Response(200, json=original)),
+        (*GET, httpx.Response(200, json=original)),
+    ]
+    actions = [first_action, "restart"] if status == "paused" else [first_action]
+    for action in actions:
+        accepted = "stopping" if action == "restart" else "assigned"
+        responses.extend([
+            ("POST", f"/sandboxes/sb/{action}", httpx.Response(202, json={"id": "sb", "status": accepted})),
+            (*GET, httpx.Response(200, json={**running, "status": accepted})),
+            (*GET, httpx.Response(200, json={**running, "status": "booting"})),
+            (*GET, httpx.Response(200, json=running)),
+        ])
+    pending = iter(responses)
+
+    def handler(request):
+        method, path, response = next(pending)
+        assert (request.method, request.url.path) == (method, path)
+        if method == "POST":
+            confirmation.assert_awaited_once()
+        return response
+
+    http(handler)
+    result = await tools.restart(__user__=USER, __event_call__=confirmation)
+    assert "Sandbox restarted" in result
+    assert next(pending, None) is None
+
+
+async def test_restart_requires_confirmation_and_keeps_sandbox_when_cancelled(tools, http):
+    assert "cannot confirm" in await tools.restart(__user__=USER)
+
+    original = {**record(), "persistent": True}
+    def handler(request):
+        assert request.method == "GET"
+        if request.url.path == SEARCH[1]:
+            return listing(original)
+        assert request.url.path == GET[1]
+        return httpx.Response(200, json=original)
+
+    http(handler)
+    confirm = AsyncMock(return_value=False)
+    assert "cancelled" in await tools.restart(__user__=USER, __event_call__=confirm)
+    confirm.assert_awaited_once()
+
+
+async def test_restart_does_not_create_missing_sandbox(tools, http):
+    def handler(request):
+        assert (request.method, request.url.path) == SEARCH
+        return listing()
+
+    http(handler)
+    confirm = AsyncMock(return_value=True)
+    assert "No sandbox found" in await tools.restart(__user__=USER, __event_call__=confirm)
+    confirm.assert_not_called()
+
+
+async def test_restart_does_not_touch_reassociated_sandbox(tools, http):
+    original = {**record(), "persistent": True}
+    responses = iter([
+        listing(original), httpx.Response(200, json=original),
+        httpx.Response(200, json={**original, "labels": {"test": "another@example.test"}}),
+    ])
+
+    def handler(request):
+        assert request.method == "GET"
+        return next(responses)
+
+    http(handler)
+    result = await tools.restart(__user__=USER, __event_call__=AsyncMock(return_value=True))
+    assert "no longer associated" in result
 
 
 async def test_execute_follows_log_pages_and_separates_channels(tools, transport):

@@ -2,10 +2,10 @@
 title: Lathe
 author: Adam Smith
 author_url: https://adamsmith.as
-description: Coding agent tools (lathe, bash, read, write, edit, glob, grep, view, show, peek, poke, interpret, onboard, expose, destroy) backed by per-user sandbox VMs with transparent lifecycle management.
+description: Coding agent tools (lathe, bash, read, write, edit, glob, grep, view, show, peek, poke, interpret, onboard, expose, restart, destroy) backed by per-user sandbox VMs with transparent lifecycle management.
 required_open_webui_version: 0.12.0
 requirements: httpx, pydantic>=2, cachetools, PyYAML
-version: 2.0.0
+version: 2.1.0
 licence: MIT
 """
 
@@ -53,6 +53,8 @@ def _build_tool_catalog(tools_instance) -> str:
     lines = []
     for name, method in inspect.getmembers(tools_instance, predicate=inspect.ismethod):
         if name.startswith("_") or name == "lathe":
+            continue
+        if name == "destroy" and not tools_instance.valves.allow_sandbox_destroy:
             continue
         sig = inspect.signature(method)
         params = [
@@ -3828,6 +3830,20 @@ def _installation_guidance(valves) -> str:
     return "\n\n".join(parts)
 
 
+def _sandbox_destroy_unavailable(valves) -> str:
+    message = "Sandbox deletion is disabled in Lathe on this deployment."
+    guidance = valves.sandbox_destroy_disabled_message.strip()
+    return f"{message} {guidance}" if guidance else message
+
+
+def _sandbox_missing_message(valves, email: str) -> str:
+    return valves.sandbox_missing_message.strip() or (
+        f"No sandbox exists for {email} and automatic creation is "
+        "disabled on this deployment. A sandbox must be provisioned "
+        "separately before Lathe's tools can be used."
+    )
+
+
 async def _chat_auto_init(
     valves, sandbox_id: str, client: httpx.AsyncClient,
     chat_state: LRUCache, chat_id: str,
@@ -4059,14 +4075,7 @@ async def _ensure_sandbox(valves, email: str, client: httpx.AsyncClient, emitter
 
     if sandbox is None:
         if not valves.auto_create_sandbox:
-            msg = valves.sandbox_missing_message.strip()
-            raise RuntimeError(
-                msg or (
-                    f"No sandbox exists for {email} and automatic creation is "
-                    f"disabled on this deployment. A sandbox must be provisioned "
-                    f"separately before lathe's tools can be used."
-                )
-            )
+            raise RuntimeError(_sandbox_missing_message(valves, email))
         await _emit(emitter, "Preparing sandbox...")
         sandbox = await _create_sandbox(valves, email, client)
         warning = "[Sandbox was created — this is a fresh environment with no prior files]"
@@ -4157,6 +4166,33 @@ async def _ensure_sandbox(valves, email: str, client: httpx.AsyncClient, emitter
 # ── Tools class (only public methods are visible to OWUI) ───────────
 
 
+async def _restart_target(valves, email: str, sandbox_id: str, client: httpx.AsyncClient) -> dict:
+    sandbox = await _get_live_sandbox(valves, sandbox_id, client)
+    if sandbox is None or (sandbox.get("labels") or {}).get(valves.deployment_label) != email:
+        raise RuntimeError("The selected sandbox is no longer associated with your account.")
+    return sandbox
+
+
+async def _boot_for_restart(valves, email: str, sandbox_id: str, action: str, client: httpx.AsyncClient) -> None:
+    response = await client.post(
+        _api(valves, f"/sandboxes/{sandbox_id}/{action}"), headers=_headers(valves), timeout=30.0,
+    )
+    response.raise_for_status()
+
+    # The accepted operation transitions the authoritative record before the
+    # response. A later running record can be the first one we see on a fast boot.
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        sandbox = await _restart_target(valves, email, sandbox_id, client)
+        status = sandbox["status"]
+        if status == "running":
+            return
+        if status not in _SANDBOX_WAIT_STATES and status not in ("paused", "stopped"):
+            raise RuntimeError(f"Daytona {action} did not reach running (status: {status}).")
+        await asyncio.sleep(1)
+    raise RuntimeError(f"Daytona accepted {action}, but the sandbox did not reach running within 120 seconds.")
+
+
 class Tools:
     class Valves(BaseModel):
         onboarding_instructions: str = Field(
@@ -4240,6 +4276,21 @@ class Tools:
                 "back to a generic message."
             ),
         )
+        allow_sandbox_destroy: bool = Field(
+            True,
+            description=(
+                "Allow users to permanently delete their sandbox through Lathe after "
+                "interactive confirmation. Disable when another system owns deletion. "
+                "Independent of auto_create_sandbox."
+            ),
+        )
+        sandbox_destroy_disabled_message: str = Field(
+            "",
+            description=(
+                "Optional guidance when deletion through Lathe is disabled. "
+                "Use it to point users to the host's sandbox deletion workflow."
+            ),
+        )
         sandbox_create_overrides: str = Field(
             "{}",
             description=(
@@ -4279,7 +4330,7 @@ class Tools:
 
     # Manpage strings are interpolated via plain str.replace() in the
     # lathe() method, NOT str.format().  Known placeholders today:
-    # {tool_catalog}, {preview_access_note}. Unknown
+    # {tool_catalog}, {sandbox_setup_note}, {sandbox_destroy_note}, {preview_access_note}. Unknown
     # placeholders pass through unchanged (no KeyError), and literal
     # braces in shell/JSON/regex snippets (${VAR}, {pid,log,exit},
     # {"key":"value"}, {n,m}) are always safe.  If you add a new dynamic
@@ -4843,7 +4894,7 @@ class Tools:
             # Lathe Toolkit — Overview
 
             Work in a per-user Linux sandbox, shared across conversations.
-            Tools create/start/recover it automatically. Default working directory:
+            {sandbox_setup_note} Default working directory:
             /home/daytona/workspace. Use absolute sandbox paths for file tools.
             An idle sandbox pauses (15 minutes by default): files, processes and
             interpreter state are kept and resume with the next tool call. Work does
@@ -4873,7 +4924,9 @@ class Tools:
             - For a first app setup, consult the services manual and configured
               handbook when needed. After success, offer to save a skill; wait
               for an explicit yes ("continue" is not approval). Skills are never created automatically.
-            - destroy is irreversible and requires user confirmation.
+            - restart keeps disk files but ends running processes and clears memory shared by all chats.
+              Use it only with user confirmation and when a fresh boot is needed.
+            - {sandbox_destroy_note}
 
             ## Read details only when needed
 
@@ -4919,8 +4972,6 @@ class Tools:
         if type_err:
             return type_err
 
-        tool_catalog = _build_tool_catalog(self)
-
         if manpage == "version":
             mod_doc = globals().get("__doc__", "") or ""
             match = re.search(r"^version:\s*(.+)$", mod_doc, re.MULTILINE)
@@ -4936,7 +4987,19 @@ class Tools:
             # braces (e.g. shell snippets like ${VAR}, regex {n,m}) don't blow
             # up with KeyError, and so missing placeholders are silently
             # tolerated rather than fatal.
-            content = content.replace("{tool_catalog}", tool_catalog)
+            if manpage == "overview":
+                valves = self.valves
+                setup_note = (
+                    "Tools create or start it as needed." if valves.auto_create_sandbox else
+                    "Tools start an existing sandbox; provisioning is handled separately."
+                )
+                destroy_note = (
+                    "destroy is irreversible and requires user confirmation."
+                    if valves.allow_sandbox_destroy else _sandbox_destroy_unavailable(valves)
+                )
+                content = content.replace("{tool_catalog}", _build_tool_catalog(self))
+                content = content.replace("{sandbox_setup_note}", setup_note)
+                content = content.replace("{sandbox_destroy_note}", destroy_note)
             preview_note = (
                 "HTTP expose requires an explicit public/private access choice. Public requests try the wrapper, "
                 "then fall back to a direct signed bearer URL if wrapping is unavailable or refused (unless upstream_headers are requested). "
@@ -4968,6 +5031,71 @@ class Tools:
             f"Call lathe(manpage=\"overview\") for big-picture orientation."
         )
 
+    async def restart(
+        self,
+        __user__: dict = {},
+        __event_emitter__=None,
+        __event_call__=None,
+    ) -> str:
+        """
+        Boot the existing persistent sandbox afresh via Daytona. Keeps disk files
+        and settings but ends all running processes and clears in-memory state
+        across chats. Requires interactive user confirmation.
+        """
+        if not __event_call__:
+            return "Error: cannot confirm restart. Use the chat UI for interactive confirmation."
+
+        try:
+            email = _get_email(__user__)
+            valves = self.valves
+            if not valves.daytona_api_key:
+                return "Error: Daytona API key not configured."
+            if not valves.deployment_label:
+                return "Error: Deployment label not configured."
+
+            async with httpx.AsyncClient() as client:
+                sandbox = await _find_sandbox(valves, email, client)
+                if sandbox is None:
+                    if not valves.auto_create_sandbox:
+                        return _sandbox_missing_message(valves, email)
+                    return "No sandbox found. Use a regular sandbox tool to create one."
+                if sandbox.get("persistent") is not True:
+                    return "Error: Restart requires a persistent sandbox."
+                if sandbox["status"] not in ("running", "paused", "stopped"):
+                    return f"Error: Sandbox is {sandbox['status']}. Restart requires running, paused, or stopped."
+
+                sid = sandbox["id"]
+                confirmed = await __event_call__({
+                    "type": "confirmation",
+                    "data": {
+                        "title": "Restart sandbox?",
+                        "message": (
+                            f"Restart sandbox {sid}? Disk files and settings are kept. Running processes, "
+                            "interpreter state, and unsaved work in memory will be lost across all chats. "
+                            "If paused, the sandbox will briefly resume before restarting."
+                        ),
+                    },
+                })
+                if not confirmed:
+                    return "Restart cancelled by user."
+
+                # Recheck the confirmed ID. Never act on a replacement sandbox.
+                sandbox = await _restart_target(valves, email, sid, client)
+                status = sandbox["status"]
+                if status not in ("running", "paused", "stopped"):
+                    return f"Error: Sandbox changed to {status} during confirmation. Retry when stable."
+
+                await _emit(__event_emitter__, "Restarting sandbox...")
+                if status == "paused":
+                    await _boot_for_restart(valves, email, sid, "resume", client)
+                action = "start" if status == "stopped" else "restart"
+                await _boot_for_restart(valves, email, sid, action, client)
+                await _emit(__event_emitter__, "Sandbox restarted", done=True)
+                return "Sandbox restarted. Disk files and settings were kept; prior processes and memory are gone."
+        except Exception as exc:
+            await _emit(__event_emitter__, "Restart failed", done=True)
+            return f"Error: {exc}"
+
     async def destroy(
         self,
         __user__: dict = {},
@@ -4975,9 +5103,12 @@ class Tools:
         __event_call__=None,
     ) -> str:
         """
-        Permanently destroy the sandbox VM. Irreversible.
+        Permanently destroy the sandbox VM where enabled by the administrator. Irreversible.
         Prompts the user for confirmation before proceeding.
         """
+        if not self.valves.allow_sandbox_destroy:
+            return _sandbox_destroy_unavailable(self.valves)
+
         # Gate on real human consent via OWUI's confirmation dialog.
         if __event_call__:
             message = (
@@ -5002,9 +5133,12 @@ class Tools:
                 "is not available. Update Open WebUI or try again from the chat UI."
             )
         try:
-            email = _get_email(__user__)
+            # OWUI may reload valves while the confirmation dialog is open.
             valves = self.valves
+            if not valves.allow_sandbox_destroy:
+                return _sandbox_destroy_unavailable(valves)
 
+            email = _get_email(__user__)
             if not valves.daytona_api_key:
                 return "Error: Daytona API key not configured."
             if not valves.deployment_label:
@@ -5012,12 +5146,16 @@ class Tools:
 
             await _emit(__event_emitter__, "Looking up sandbox...")
 
+            replacement_note = (
+                " A fresh sandbox will be created on the next tool call."
+                if valves.auto_create_sandbox else ""
+            )
             async with httpx.AsyncClient() as client:
                 sandbox = await _find_sandbox(valves, email, client)
 
                 if sandbox is None:
                     await _emit(__event_emitter__, "No sandbox found", done=True)
-                    return "No sandbox found. One will be created on your next tool call."
+                    return "No sandbox found." + replacement_note
 
                 sid = sandbox["id"]
                 await _emit(__event_emitter__, f"Destroying sandbox {sid[:12]}...")
@@ -5039,11 +5177,7 @@ class Tools:
                     )
 
                 await _emit(__event_emitter__, "Sandbox destroyed", done=True)
-                ids = sid[:12]
-                return (
-                    f"Destroyed 1 sandbox(es) ({ids})."
-                    f" A fresh sandbox will be created on the next tool call."
-                )
+                return f"Destroyed 1 sandbox(es) ({sid[:12]})." + replacement_note
 
         except Exception as exc:
             await _emit(__event_emitter__, "Destroy failed", done=True)

@@ -641,6 +641,27 @@ asyncio.run(main())
         output = await reloaded.interpret("print('contract_value' in globals())", **ctx)
         require("session was reset" in output and output.rstrip().endswith("False"), output)
 
+    async def restart_keeps_sandbox_and_disk():
+        async with httpx.AsyncClient() as client:
+            before = await _find_sandbox(tools.valves, TEST_EMAIL, client)
+
+        for paused in (False, True):
+            output = await tools.bash("touch /dev/shm/lathe-restart-probe", **ctx)
+            require(not output.startswith("Error:"), output)
+            if paused:
+                await change_state("pause", "paused")
+            output = await tools.restart(__user__=user, __event_emitter__=emitter, __event_call__=confirmed)
+            require(output.startswith("Sandbox restarted."), output)
+            async with httpx.AsyncClient() as client:
+                after = await _find_sandbox(tools.valves, TEST_EMAIL, client)
+            require(after["id"] == before["id"], "Restart replaced the sandbox")
+            for key in ("cpu", "memory_mib", "disk_max_mib", "lifecycle_policy"):
+                require(after[key] == before[key], f"Restart changed {key}")
+            output = await tools.read(test_file, **ctx)
+            require(canary in output and "OMEGA" in output, output)
+            output = await tools.bash("test ! -e /dev/shm/lathe-restart-probe && echo memory-cleared", **ctx)
+            require(output.rstrip().endswith("memory-cleared"), output)
+
     async def disabled_auto_create_is_respected():
         output = await tools.destroy(
             __user__=user,
@@ -669,9 +690,10 @@ asyncio.run(main())
             ("background completion notice", background_completion_notice),
             ("background notice claimed once across workers", background_notice_claimed_once_across_workers),
             ("signed preview URL", expose_contract),
-            ("desktop input, screenshots and VNC transport", computer_roundtrip),
             ("processes and interpreter survive sandbox pause", everything_survives_pause),
             ("ordinary workspace survives sandbox stop", workspace_survives_stop),
+            ("confirmed restart from running and paused keeps ID, disk and policy", restart_keeps_sandbox_and_disk),
+            ("desktop input, screenshots and VNC transport", computer_roundtrip),
             ("browser page commands with desktop auto-start", browser_roundtrip),
             ("disabled auto-create policy", disabled_auto_create_is_respected),
         ]:

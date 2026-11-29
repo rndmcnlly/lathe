@@ -133,7 +133,10 @@ edits need offline tests, not paid model qualification solely for wording.
   frontmatter floor only for concrete required behavior/verified incompatibility,
   backed by upstream evidence, not a speculative version matrix.
 - **Daytona v2 lifecycle**: one `persistent` sandbox per user, paused when idle,
-  no volumes, and no Lathe-initiated deletion. Names are not unique: idempotency
+  no volumes, and no automatic deletion. Explicit destruction requires the
+  admin valve and user confirmation. Explicit restart also requires user
+  confirmation and acts on the existing sandbox via the control plane.
+  Names are not unique: idempotency
   keys decide create races, and replay deleted sandboxes, so creation walks a
   numbered key sequence. Search lags; only per-ID records are authoritative.
   Daytona rejects a key reused with a different create body, without returning
