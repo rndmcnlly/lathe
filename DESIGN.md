@@ -121,8 +121,15 @@ no second storage tier with its own rules. Destroying it destroys everything;
 Lathe provisions no volume. Important results can be exported or committed to a
 remote repository.
 
-Lathe never deletes on its own. Retention is a policy decision about other
-people's forgotten data, owned by an administrator's job outside Lathe.
+Lathe never deletes on its own. Deployments that own the sandbox lifecycle
+can allow Lathe to delete a sandbox with the user's interactive confirmation.
+Deployments that use externally managed sandboxes can disable creation and
+deletion independently. Retention is a policy decision about other people's
+forgotten data, owned by an administrator's job outside Lathe.
+
+An explicit, confirmed restart uses the provider control plane. It keeps the
+same sandbox and disk while discarding live processes and memory. The operation
+does not depend on a working shell or require permission to delete.
 
 `interpret` deliberately retains conversation-scoped Python state. Native
 subagents share the user's filesystem but have their own chat identities and

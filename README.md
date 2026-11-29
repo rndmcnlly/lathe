@@ -1,6 +1,6 @@
 # Lathe
 
-A single-file Open WebUI toolkit that gives any model a coding agent's tool surface: `bash`, `read`, `write`, `edit`, `glob`, `grep`, `interpret`, `view`, `show`, `peek`, `poke`, `onboard`, `lathe`, `expose`, `destroy`, executing against per-user cloud sandboxes via [Daytona](https://www.daytona.com/).
+A single-file Open WebUI toolkit that gives any model a coding agent's tool surface: `bash`, `read`, `write`, `edit`, `glob`, `grep`, `interpret`, `view`, `show`, `peek`, `poke`, `onboard`, `lathe`, `expose`, `restart`, `destroy`, executing against per-user cloud sandboxes via [Daytona](https://www.daytona.com/).
 
 **For users**: See [lathe.tools](https://lathe.tools) for what Lathe can do, how to use it, and example workflows.
 
@@ -17,7 +17,7 @@ Lathe does not import `open_webui.*`, use OWUI file storage, or change stored mo
 - **Per-user sandbox isolation** — Each OWUI user gets exactly one sandbox, identified by their email address. Users cannot access each other's sandboxes.
 - **Deployment label scoping** — Sandboxes are tagged with a `deployment_label` (e.g. `chat.example.com`), so multiple OWUI instances sharing a Daytona account do not collide.
 - **User secrets** — The `env_vars` UserValve is a password field (masked in UI), but its values are deliberately entrusted to the model through every `bash` command it can invoke. The model can read command environments and should be treated as able to disclose or misuse these credentials. Use narrowly scoped, revocable credentials only.
-- **Destroy confirmation guard** — The `destroy` tool requires confirmation through Open WebUI's interactive confirmation dialog.
+- **Lifecycle confirmation**: `restart` and `destroy` require confirmation through Open WebUI's interactive dialog.
 - **Model-facing guidance, not configuration changes**: Tool outputs contain prescriptive guidance and discovered AGENTS.md/skill context. Treat these as model-visible instructions, not merely data.
 
 ## Requirements
@@ -93,6 +93,8 @@ is useful for substantial guidance. Neither valve causes automatic fetching.
 | `sandbox_region` | *(empty)* | Daytona region for new sandboxes; must hold `sandbox_image` |
 | `auto_create_sandbox` | `true` | Auto-create a sandbox when none exists. Disable when sandboxes are provisioned externally |
 | `sandbox_missing_message` | *(empty)* | Message shown to the agent when no sandbox exists and `auto_create_sandbox` is off |
+| `allow_sandbox_destroy` | `true` | Allow interactive, user-confirmed deletion through Lathe. Turn off when another service owns deletion |
+| `sandbox_destroy_disabled_message` | *(empty)* | Optional directions to the host's deletion workflow when Lathe deletion is off |
 | `sandbox_create_overrides` | `{}` | JSON of extra Daytona create args (see below) |
 | `foreground_timeout_seconds` | `30` | Seconds to wait for a bash command before auto-backgrounding (1–300) |
 
@@ -318,13 +320,33 @@ What administrators should know:
 The model-facing command reference is `lathe(manpage="computer")`.
 [COMPUTER-USE.md](COMPUTER-USE.md) records the design and live qualification.
 
-### Externally provisioned sandboxes (`auto_create_sandbox`)
+### Sandbox lifecycle ownership
 
 If another system shapes and provisions sandboxes (e.g. giving different users
 different sandboxes), set `auto_create_sandbox` to `false`. When the agent then
 finds no sandbox for the user, it receives `sandbox_missing_message` instead of
 a freshly created one. Use that message to point users at your provisioning
 flow, e.g. *"Visit https://example.com/setup to create your sandbox first."*
+
+For a standalone deployment such as `chat.adamsmith.as`, leave
+`auto_create_sandbox` and `allow_sandbox_destroy` on to create sandboxes as
+needed and delete them only after interactive confirmation.
+
+When another service owns deletion, turn `allow_sandbox_destroy` off and keep
+`delete:sandboxes` off the deployment's Daytona API key. For BayLeaf Chat, turn
+both valves off and set `sandbox_destroy_disabled_message` to point users to
+**Delete Sandbox** in the [BayLeaf API dashboard](https://api.bayleaf.dev/dashboard#sandbox). Lathe
+can still resume and use an existing sandbox. Open WebUI stores the tool schema
+at install time, so the model may still see `destroy()`; Lathe's overview omits
+the tool and any call returns the configured guidance without prompting or
+contacting Daytona.
+
+`restart()` works independently of both valves. It uses Daytona's control
+plane (`write:sandboxes`) and can work when shell commands fail. It keeps the
+same sandbox and disk, but clears memory and ends running processes across all
+chats, so it requires interactive confirmation. Daytona requires a running
+sandbox for restart, so a paused one briefly resumes first. An already
+stopped sandbox cold-starts directly.
 
 ## UserValves (per-user configuration)
 
@@ -350,7 +372,8 @@ flow, e.g. *"Visit https://example.com/setup to create your sandbox first."*
 | `poke(command, args)` | Send desktop input or change its lifecycle; coordinate human login explicitly |
 | `interpret(code, timeout)` | Run Python in a conversation-scoped persistent interpreter |
 | `expose(target, access)` | Publish a running `http:<port>` service or the `vnc` desktop with explicit `public` or `private` access |
-| `destroy()` | Permanently delete the sandbox after interactive confirmation |
+| `restart()` | Boot the existing sandbox afresh after interactive confirmation; keep its disk and settings |
+| `destroy()` | Permanently delete the sandbox after interactive confirmation, if enabled by the administrator |
 
 Search scopes are workspace-relative, with ripgrep's brace, `!`, ignore, and
 hidden-file rules. There is no comma-separated glob language or exact-total
