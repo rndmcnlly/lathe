@@ -1,8 +1,14 @@
 # Lathe: ubiquitous language
 
-Status: proposed, first pass 2026-11-28. Not yet adopted; once adopted, code,
-manuals, tool descriptions and docs use these terms, and "Avoid" words become
-lint targets. [JOURNEYS.md](JOURNEYS.md) uses them.
+Status: adopted for `docs/` (the public landing page, 2026-11-28); proposed for
+`lathe.py` tool text and manuals, the README and other documents. Once adopted
+everywhere, "Avoid" words become lint targets. [JOURNEYS.md](JOURNEYS.md) uses
+these terms.
+
+Decided while aligning `docs/`: person-facing text says **workspace folder**, not
+bare "workspace", so it cannot be read as the whole sandbox or Open WebUI's
+Workspace menu; and "the agent" is the actor, while "the model" names the
+runtime the administrator selects.
 
 Lathe sits between three vocabularies it does not own: Open WebUI's (Tools,
 Valves, chats), Daytona's (sandboxes, toolbox, `persistent`, `pause`), and those of
@@ -197,7 +203,7 @@ version, against a named host.
 - Is "Constellation" the right word, or does "host platform" read better to admins
   who have never heard of BayLeaf? It is used here because a deployment's
   neighbors are several systems, not one platform.
-- Should "Workspace" be renamed in tool text to avoid Open WebUI's menu of the same
-  name, or is the absolute path enough?
+- Tool text still says bare "workspace" (`glob`, `grep`, `bash` workdir). Follow
+  `docs/` ("workspace folder"), or is the absolute path in those descriptions enough?
 - The Daytona column is read from the state strings `lathe.py` handles, not from
   Daytona's published schema; confirm it against the live API before adopting.

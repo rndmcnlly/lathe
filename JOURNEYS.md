@@ -272,7 +272,7 @@ crossing should be present, true and short.
 - **pause-and-stop-on-demand** ok: the user can pause (keep everything) or stop with confirmation (lose processes and memory), through the control plane even if the shell is broken; cancelling keeps the sandbox. (`test_sandbox_standby_uses_only_control_plane`, `test_stop_requires_confirmation_and_keeps_sandbox_when_cancelled`, `test_stop_joins_concurrent_resume`)
 - **return-after-absence** ok: any later tool call wakes a paused or stopped sandbox, once, without a duplicate start from another worker. (`test_lifecycle_ready_and_restartable_states`, `test_lifecycle_transition_restarts_once_after_terminal_state`, `test_lifecycle_resume_lost_to_another_worker_is_not_an_error`; `integration` restart phase)
 - **told-what-was-lost** ok: after a stop, the agent learns interpreter memory is gone and files are kept, and desktop input after a restart is warned. (`interp:test_interpreter_process_loss_warns_and_preserves_files`, `test_stop_warns_about_input_after_restart`; `integration`)
-- **states-named-alike** gap: Lathe, its manuals and its constellations name sandbox states the same way. See LANGUAGE.md and Upward. serves: journey:borders-named-consistently.
+- **states-named-alike** gap: Lathe, its manuals and its constellations name sandbox states the same way. The landing page does (aligned 2026-11-28); tool text, manuals, the README and BayLeaf's docs do not yet. See LANGUAGE.md and Upward. serves: journey:borders-named-consistently.
 
 ### Take out and leave
 - **files-out-before-deletion** ?: a user can get their files out (a file browser through a private preview, a git remote). No whole-sandbox export. serves: journey:take-everything-out. (egress manual; `handbook/dufs.md`)
