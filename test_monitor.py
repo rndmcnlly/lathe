@@ -26,6 +26,7 @@ def default_monitor_selection(monkeypatch):
     "dtn_fake-token", "sk-or-v1-fake-token", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.signature",
     "Bearer unknown-secret", "https://new-preview-host.example/path?unknown-signature=secret",
 ])
+@pytest.mark.story("evidence-sanitized")
 def test_artifacts_redact_credentials(tmp_path, credential):
     trace = monitor.Trace(tmp_path)
     trace("chat_output", output={"text": credential})
@@ -34,6 +35,7 @@ def test_artifacts_redact_credentials(tmp_path, credential):
     assert json.loads(stored)["kind"] == "chat_output"
 
 
+@pytest.mark.story("evidence-sanitized")
 def test_registered_secrets_and_failure_evidence(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "unusual-provider-key")
     monkeypatch.setattr(monitor, "SECRETS", ["generated-password"])
@@ -49,6 +51,7 @@ def test_registered_secrets_and_failure_evidence(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("selected", [monitor.ROUTER, "z-ai/glm-5.3-flash"])
 @pytest.mark.parametrize("streaming", [True, False])
+@pytest.mark.story("inference-policy-held")
 async def test_relay_forwards_real_body_and_records_concrete_model(tmp_path, monkeypatch, streaming, selected):
     # Exercise the HTTP handler itself. An independent upstream boundary checks
     # exact forwarding, including plugins and both response formats.
@@ -91,6 +94,7 @@ async def test_relay_forwards_real_body_and_records_concrete_model(tmp_path, mon
     assert any(row["kind"] == "inference" and row["model"] == serving for row in rows)
 
 
+@pytest.mark.story("inference-policy-held")
 async def test_direct_relay_rejects_pareto_plugin_before_provider(tmp_path, monkeypatch):
     monkeypatch.setenv("LATHE_MONITOR_MODEL", "z-ai/glm-5.3-flash")
     monkeypatch.setattr(monitor.httpx, "AsyncClient", lambda **kwargs: pytest.fail("Wrong plugin reached provider"))
@@ -107,6 +111,7 @@ async def test_direct_relay_rejects_pareto_plugin_before_provider(tmp_path, monk
 
 @pytest.mark.parametrize("selected", [None, "z-ai/glm-5.3-flash"])
 @pytest.mark.parametrize("display_name", [None, "z-ai/glm-5.3-flash"])
+@pytest.mark.story("inference-policy-held")
 async def test_bootstrap_configures_selected_model_without_router_plugin_leak(monkeypatch, selected, display_name):
     if selected:
         monkeypatch.setenv("LATHE_MONITOR_MODEL", selected)
@@ -149,6 +154,7 @@ async def test_bootstrap_configures_selected_model_without_router_plugin_leak(mo
 
 
 @pytest.mark.parametrize("change", ["plugins", "model", "auth"])
+@pytest.mark.story("inference-policy-held")
 async def test_relay_rejects_lost_policy_before_upstream(tmp_path, monkeypatch, change):
     def forbidden(**kwargs):
         pytest.fail("Invalid request reached the provider boundary")
@@ -213,6 +219,7 @@ def suite_transport(suite, monkeypatch):
     assert not failures, failures
 
 
+@pytest.mark.story("live-runs-isolated", "tests-leave-nothing")
 async def test_cleanup_owns_only_exact_run_and_follows_pages(suite, monkeypatch):
     # Daytona's sandbox search pages with `next_cursor`; the owned
     # sandbox is a straggler on page 2, behind other runs and production.
@@ -246,6 +253,7 @@ async def test_cleanup_owns_only_exact_run_and_follows_pages(suite, monkeypatch)
                         ("DELETE", "/sandboxes/owned", None), ("GET", "/sandboxes/owned", None)]
 
 
+@pytest.mark.story("live-runs-isolated")
 async def test_known_owner_lookup_uses_exact_server_filter_across_pages(suite):
     requests = []
     def daytona(request):
@@ -275,6 +283,7 @@ def endless_pages(requests):
     return respond
 
 
+@pytest.mark.story("tests-leave-nothing")
 async def test_cleanup_fails_closed_on_unbounded_pagination(suite, monkeypatch):
     requests = []
     client_type = httpx.AsyncClient
@@ -285,6 +294,7 @@ async def test_cleanup_fails_closed_on_unbounded_pagination(suite, monkeypatch):
     assert len(requests) == suite.LIST_MAX_PAGES and all(r[0] == "GET" for r in requests)
 
 
+@pytest.mark.story("tests-leave-nothing")
 async def test_listing_fails_closed_at_wall_clock_deadline(suite):
     requests = []
     ticks = iter(range(10**6))
@@ -295,6 +305,7 @@ async def test_listing_fails_closed_at_wall_clock_deadline(suite):
     assert 0 < len(requests) < suite.LIST_MAX_PAGES
 
 
+@pytest.mark.story("tests-leave-nothing")
 async def test_deletion_proof_is_per_id_and_deadline_bounded(suite):
     requests = []
     def respond(request):
@@ -310,6 +321,7 @@ async def test_deletion_proof_is_per_id_and_deadline_bounded(suite):
 @pytest.mark.parametrize("states,polls", [
     (["deleted"], 1), (["deleting", "deleted"], 2), (["running", "deleting", "deleted"], 3),
 ])
+@pytest.mark.story("tests-leave-nothing")
 async def test_deletion_proof_waits_out_transitional_states(suite, states, polls):
     # Only a finished state proves deletion; transitional states keep polling.
     replies = iter(states)
@@ -324,6 +336,7 @@ async def test_deletion_proof_waits_out_transitional_states(suite, states, polls
 
 @pytest.mark.parametrize("display_name", ["Lathe Test", "Lathe"])
 @pytest.mark.parametrize("preview_only", [False, True])
+@pytest.mark.story("tests-leave-nothing", "qualify-against-my-host")
 async def test_staging_deployment_accepts_current_valves_and_sets_expiry(suite, monkeypatch, display_name, preview_only):
     monkeypatch.setattr(suite.sys, "argv", ["test_deployment.py"] + (["--preview-only"] if preview_only else []))
     seen = []
@@ -369,6 +382,7 @@ async def test_staging_deployment_accepts_current_valves_and_sets_expiry(suite, 
     "failed_manual", "failed_copy", "wrong_destination", "wrong_marker",
     "inspect_before_copy", "copy_before_manual", "combined_copy_and_inspection",
 ])
+@pytest.mark.story("qualification-needs-independent-evidence")
 def test_journey_oracle_rejects_plausible_false_success(suite, copy_tool, copy_args, fault):
     output = []
     steps = [
@@ -408,6 +422,7 @@ def test_journey_oracle_rejects_plausible_false_success(suite, copy_tool, copy_a
 
 @pytest.mark.parametrize("selected", [None, "z-ai/glm-5.3-flash"])
 @pytest.mark.parametrize("iterations", [None, 24])
+@pytest.mark.story("live-runs-isolated", "fresh-install-monitored")
 def test_launcher_tracks_moving_slim_and_exposes_only_loopback(tmp_path, monkeypatch, selected, iterations):
     import subprocess
     commands = []
@@ -441,6 +456,7 @@ def test_launcher_tracks_moving_slim_and_exposes_only_loopback(tmp_path, monkeyp
     assert not any("type=volume" in arg for arg in run)
 
 
+@pytest.mark.story("fresh-install-monitored")
 def test_inner_monitor_invokes_host_identity_contract(monkeypatch):
     import os
     import subprocess
@@ -470,6 +486,7 @@ def socket_client(suite):
     return client
 
 
+@pytest.mark.story("inference-policy-held")
 async def test_socket_delivery_enforces_budget_and_keeps_partial_evidence(suite, suite_transport, socket_client):
     observed = []
     suite.TRACE = lambda kind, **data: observed.append((kind, data))
@@ -493,6 +510,7 @@ async def test_socket_delivery_enforces_budget_and_keeps_partial_evidence(suite,
 
 
 @pytest.mark.parametrize("cleanup_fails", [False, True])
+@pytest.mark.story("tests-leave-nothing")
 def test_host_stops_tool_execution_before_sandbox_cleanup(tmp_path, monkeypatch, cleanup_fails):
     import subprocess
     calls = []
@@ -515,6 +533,7 @@ def test_host_stops_tool_execution_before_sandbox_cleanup(tmp_path, monkeypatch,
     assert json.loads((tmp_path / "cleanup.json").read_text())["success"] is not cleanup_fails
 
 
+@pytest.mark.story("tests-leave-nothing")
 def test_cleanup_preserves_removal_failure_after_successful_retry(tmp_path, monkeypatch):
     import subprocess
     (tmp_path / "environment.json").write_text(json.dumps({"deployment_label": "lathe-ci-owned"}))
@@ -546,6 +565,7 @@ def socket_event(payload, kind="chat:completion", detail=None, **overrides):
     {"chat_id": "child-chat", "message_id": "child-message"},
     {"chat_id": None, "message_id": None},
 ])
+@pytest.mark.story("evidence-sanitized", "live-runs-isolated")
 async def test_socket_filters_before_retaining_printing_tracing_or_completing(
         suite, suite_transport, socket_client, capsys, foreign):
     suite.VERBOSE = True
@@ -589,6 +609,7 @@ async def test_socket_filters_before_retaining_printing_tracing_or_completing(
 
 
 @pytest.mark.parametrize("first_failure", ["timeout", "http", "success", "cancel"])
+@pytest.mark.story("live-runs-isolated")
 async def test_socket_late_events_ignored_between_and_during_requests(
         suite, suite_transport, socket_client, capsys, first_failure):
     suite.VERBOSE = True
@@ -642,6 +663,7 @@ async def test_socket_late_events_ignored_between_and_during_requests(
 
 
 @pytest.mark.parametrize("case", ["valid", "same-user", "test-admin", "pending", "wrong-email", "missing", "monitor"])
+@pytest.mark.story("qualify-against-my-host")
 async def test_completion_identity_preflight(suite, suite_transport, case, monkeypatch):
     admin = {"id": "admin", "role": "admin", "email": "operator@example.com"}
     user = {"id": "synthetic", "role": "user", "email": "test@lathe.invalid"}
@@ -681,6 +703,7 @@ async def test_completion_identity_preflight(suite, suite_transport, case, monke
     ([{"principal_type": "user", "principal_id": "test", "permission": "read"}], [], False),
     (None, ["lathe_test"], False),
 ])
+@pytest.mark.story("live-runs-isolated", "qualify-against-my-host")
 async def test_staging_access_is_private_and_completion_account_is_restricted(
         suite, suite_transport, grants, tools, valid):
     def owui(request):
@@ -699,6 +722,7 @@ async def test_staging_access_is_private_and_completion_account_is_restricted(
             await suite.check_staging_access({"id": "admin"}, {"id": "test"})
 
 
+@pytest.mark.story("live-runs-isolated")
 async def test_temporary_completions_bind_to_the_authenticated_socket_namespace(suite):
     sio = socketio.AsyncServer(async_mode="aiohttp")
     app = web.Application()
@@ -739,6 +763,7 @@ async def test_temporary_completions_bind_to_the_authenticated_socket_namespace(
     assert len(chats) == 2
 
 
+@pytest.mark.story("qualify-against-my-host", "fresh-install-monitored")
 async def test_monitor_provisions_non_admin_completion_identity_and_model_access(suite_transport, monkeypatch):
     calls = []
 
@@ -769,6 +794,7 @@ async def test_monitor_provisions_non_admin_completion_identity_and_model_access
 
 
 @pytest.mark.parametrize("owner", ["admin", "someone-else"])
+@pytest.mark.story("live-runs-isolated")
 async def test_staging_update_revokes_access_before_replacing_source_or_valves(suite, suite_transport, owner):
     calls = []
 
@@ -797,6 +823,7 @@ async def test_staging_update_revokes_access_before_replacing_source_or_valves(s
             {"principal_type": "user", "principal_id": "test", "permission": "read"}]}
 
 
+@pytest.mark.story("qualify-against-my-host")
 async def test_main_refuses_missing_completion_credentials_before_http_or_cleanup(suite, suite_transport, monkeypatch, capsys):
     suite.OWUI_TEST_TOKEN = ""
     suite.MODEL = "test-model"
@@ -807,6 +834,7 @@ async def test_main_refuses_missing_completion_credentials_before_http_or_cleanu
 
 
 @pytest.mark.parametrize("owner", ["admin", "someone-else"])
+@pytest.mark.story("live-runs-isolated", "tests-leave-nothing")
 async def test_no_deploy_cleans_owned_staging_after_access_failure_but_not_foreign_toolkit(
         suite, suite_transport, monkeypatch, owner):
     suite.MODEL = "test-model"

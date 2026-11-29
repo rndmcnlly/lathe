@@ -149,6 +149,7 @@ def sandbox_python():
                 pass
 
 
+@pytest.mark.story("python-state-persists", "many-workers-one-truth")
 async def test_interpreter_independent_workers_and_reloads(sandbox_python):
     lab = sandbox_python
     assert await lab.call("x = 35") == "(no output)"
@@ -160,6 +161,7 @@ async def test_interpreter_independent_workers_and_reloads(sandbox_python):
     assert len({r["generation"] for r in records}) == 1
 
 
+@pytest.mark.story("many-workers-one-truth")
 async def test_interpreter_simultaneous_first_use(sandbox_python):
     lab = sandbox_python
     code = "x = globals().get('x', 0) + 1; print(x)"
@@ -172,6 +174,7 @@ async def test_interpreter_simultaneous_first_use(sandbox_python):
     assert await lab.call("print(x)") == str(len(successes))
 
 
+@pytest.mark.story("many-workers-one-truth")
 async def test_interpreter_stale_initializer_cannot_replace_live_owner(sandbox_python):
     lab = sandbox_python
     await lab.call("x = 35")
@@ -192,6 +195,7 @@ async def test_interpreter_stale_initializer_cannot_replace_live_owner(sandbox_p
     {"chat": "b"}, {"user": "other@example.test"}, {"deployment": "other"},
     {"sandbox": "sb2"}, {"deployment": "test|owner@example.test", "user": "a"},
 ])
+@pytest.mark.story("python-state-persists")
 async def test_interpreter_namespaces(sandbox_python, other):
     lab = sandbox_python
     await lab.call("x = 'original'")
@@ -200,6 +204,7 @@ async def test_interpreter_namespaces(sandbox_python, other):
     assert await lab.call("print(x)") == "original"
 
 
+@pytest.mark.story("uncertain-run-never-replayed")
 async def test_interpreter_busy_and_requester_death(sandbox_python):
     lab = sandbox_python
     marker = lab.root / "started"
@@ -215,6 +220,7 @@ async def test_interpreter_busy_and_requester_death(sandbox_python):
     assert await lab.call("print(x)") == "77"
 
 
+@pytest.mark.story("uncertain-run-never-replayed")
 async def test_interpreter_lost_response_idempotency(sandbox_python):
     lab = sandbox_python
     run_id = uuid.uuid4().hex
@@ -229,6 +235,7 @@ async def test_interpreter_lost_response_idempotency(sandbox_python):
     assert await lab.call("print(x)") == "1"
 
 
+@pytest.mark.story("told-what-was-lost")
 async def test_interpreter_process_loss_warns_and_preserves_files(sandbox_python):
     lab = sandbox_python
     marker = lab.root / "ordinary-file"
@@ -243,6 +250,7 @@ async def test_interpreter_process_loss_warns_and_preserves_files(sandbox_python
     assert await lab.call("print('next')") == "next"
 
 
+@pytest.mark.story("uncertain-run-never-replayed", "many-workers-one-truth")
 async def test_interpreter_supervisor_crash_blocks_replacement(sandbox_python):
     lab = sandbox_python
     marker = lab.root / "started"
@@ -261,6 +269,7 @@ async def test_interpreter_supervisor_crash_blocks_replacement(sandbox_python):
 
 
 @pytest.mark.parametrize("contents", ["not json", '{}', '{"version":1,"generation":7,"active":null}'])
+@pytest.mark.story("failure-never-looks-like-success")
 async def test_interpreter_corrupt_journal_fails_closed(sandbox_python, contents):
     lab = sandbox_python
     durable, _ = lab.paths()
@@ -271,6 +280,7 @@ async def test_interpreter_corrupt_journal_fails_closed(sandbox_python, contents
     assert (durable / "state.json").read_text() == contents
 
 
+@pytest.mark.story("failure-never-looks-like-success")
 async def test_interpreter_timeout_and_output_contract(sandbox_python):
     lab = sandbox_python
     assert await lab.call("print('Error: expected output')") == "Error: expected output"
@@ -282,6 +292,7 @@ async def test_interpreter_timeout_and_output_contract(sandbox_python):
     assert "session was reset" in result and result.endswith("False")
 
 
+@pytest.mark.story("failure-never-looks-like-success")
 async def test_interpreter_delimiter_bearing_tuple_isolation(sandbox_python):
     lab = sandbox_python
     await lab.call("x = 'left'", user="a|b", chat="c")
@@ -289,6 +300,7 @@ async def test_interpreter_delimiter_bearing_tuple_isolation(sandbox_python):
     assert await lab.call("print(x)", user="a|b", chat="c") == "left"
 
 
+@pytest.mark.story("uncertain-run-never-replayed")
 async def test_interpreter_unpublished_run_blocks_and_completed_run_reconciles(sandbox_python):
     lab = sandbox_python
     durable, _ = lab.paths()
@@ -309,6 +321,7 @@ async def test_interpreter_unpublished_run_blocks_and_completed_run_reconciles(s
     assert "session was reset" in result and result.endswith("recovered")
 
 
+@pytest.mark.story("told-what-was-lost", "sandbox-side-records-bounded")
 async def test_interpreter_abrupt_python_exit_and_result_retention(sandbox_python):
     lab = sandbox_python
     result = await lab.call("import os; os._exit(0)")
@@ -327,6 +340,7 @@ async def test_interpreter_abrupt_python_exit_and_result_retention(sandbox_pytho
     (("namespace)", "dict(namespace))"), "continuity"),
     (("reset = state[\"generation\"] is not None", "reset = False"), "reset"),
 ])
+@pytest.mark.story("tests-detect-injected-faults")
 async def test_interpreter_contracts_detect_injected_faults(sandbox_python, fault, scenario):
     lab = sandbox_python
     await lab.call("x = 35", fault=fault)

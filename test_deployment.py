@@ -8,6 +8,11 @@ extra volumes, so its sandboxes are also isolated and disposable. The
 staging toolkit and sandboxes are deleted when the suite exits, including after
 failures and ``--no-deploy`` runs.
 
+Stories carried (JOURNEYS.md): lathe:install-one-file, lathe:schema-is-the-contract,
+lathe:loads-as-owui-loads-it, lathe:qualify-against-my-host,
+lathe:agent-sees-the-image, lathe:wrapper-plugs-in (``--preview-only``),
+lathe:live-runs-isolated, lathe:tests-leave-nothing.
+
 Usage:
     uv run python test_deployment.py
     uv run python test_deployment.py --no-deploy

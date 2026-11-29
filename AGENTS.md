@@ -13,7 +13,9 @@ story and responsibility boundaries before changing the tool surface.
 - Agents: `handbook/README.md` and its app guides are mutable references, not
   shipped or cached skills. Save a proven procedure only with user approval;
   never automatically overwrite or regenerate an existing skill.
-- Maintainers: this file for invariants/tests; `CI-MONITOR.md` for live CI;
+- Maintainers: this file for invariants/tests; `JOURNEYS.md` (story map, cite
+  `lathe:<slug>`) and `LANGUAGE.md` (proposed vocabulary) for the needs tests
+  protect; `CI-MONITOR.md` for live CI;
   `INTERACTIVE-TRIAL.md` for retained Docker design/handbook trials with the user;
   `preview-wrapper/CONTRACT.md` for the authoritative wrapper protocol and
   conformance process; `preview-wrapper/README.md` for deployment.
@@ -42,6 +44,10 @@ Use a Markdown stub for focused checks, not a GitHub imitation. See
 `CI-MONITOR.md` for the server, reachability, evidence, and cleanup playbook.
 
 ### Testing policy
+
+Every test carries `@pytest.mark.story("slug", ...)` naming a JOURNEYS.md story
+(or `pin`/`implementation`); `conftest.py` enforces it at collection. Mint a story
+when a new test protects a need the map lacks.
 
 Protect observable contracts and known failure modes, not function inventories,
 constants, prompt wording, or implementation choices. Execute the production path

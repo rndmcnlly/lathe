@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="style.css">
     <title>Lathe: sandbox tools for Open WebUI</title>
-    <meta name="description" content="Lathe connects models in Open WebUI to per-user Daytona sandboxes for code execution, file work, and exposed services.">
+    <meta name="description" content="Lathe connects models in Open WebUI to per-user Daytona sandboxes for code execution, file work, and previews of running services.">
     <meta property="og:title" content="Lathe">
     <meta property="og:type" content="website">
     <meta property="og:description" content="A sandbox toolkit for models in Open WebUI.">
@@ -25,7 +25,7 @@
             </a>
             <a href="https://github.com/rndmcnlly/lathe#installation">
                 <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                Admin install
+                For administrators
             </a>
         </div>
     </div>
@@ -36,12 +36,12 @@
 <!-- Definition -->
 <div class="callout">
     <strong>Lathe connects a model in Open WebUI to a Linux sandbox.</strong>
-    The model can run commands, edit files, use a persistent Python session,
-    run background shell jobs, show you charts and interactive reports right in
-    the chat, share running services in the browser, and operate
-    a Linux desktop that you can also open and use yourself. An admin
-    installs one Python tool; Lathe provisions and reconnects one Daytona
-    sandbox per user.
+    The agent can run commands, edit files, keep Python variables in an
+    interpreter, run background jobs, show you charts and interactive reports
+    right in the conversation, give you previews of running services, and operate
+    a Linux desktop that you can also open and use yourself. An administrator
+    installs one toolkit; each user gets one persistent Daytona sandbox, which
+    Lathe creates (where the deployment allows) and wakes as needed.
 </div>
 
 <!-- System -->
@@ -51,31 +51,31 @@
     <div class="comparison-grid">
         <div class="comparison-card">
             <h3>Open WebUI</h3>
-            <p>Hosts the conversation, model connection, and Lathe tool code. Open WebUI 0.12+ also coordinates native subagents when enabled.</p>
+            <p>Hosts the conversation, the model connection, and the Lathe toolkit. Open WebUI 0.12+ also coordinates native subagents when enabled.</p>
         </div>
         <div class="comparison-card">
             <h3>Lathe</h3>
-            <p>Connects tools to the user's sandbox, manages its lifecycle, and returns results. It does not delegate tasks or manage agents.</p>
+            <p>Connects tools to the user's sandbox, wakes and pauses it, and returns results. It does not delegate tasks or manage agents.</p>
         </div>
         <div class="comparison-card">
             <h3>Daytona</h3>
-            <p>Hosts the Linux sandbox, filesystem, network policy, and service previews.</p>
+            <p>Hosts the sandbox: its files, programs, memory, egress policy, and previews.</p>
         </div>
         <div class="comparison-card">
             <h3>Your model</h3>
-            <p>Plans the work and calls tools. Choose a tool-capable model; inspecting images also requires vision support, but showing them to you does not.</p>
+            <p>Plans the work and calls tools: with Lathe, it becomes the agent. Choose a tool-capable model; viewing images also requires vision support, but showing them to you does not.</p>
         </div>
     </div>
     <p>
-        This arrangement puts a coding-agent workspace behind a chat interface.
-        It does not make the workspace local or provider-free: Open WebUI, the
+        This arrangement puts a coding agent's sandbox behind a chat interface.
+        It does not make the sandbox local or provider-free: Open WebUI, the
         selected model runtime, and Daytona remain part of the trust boundary.
     </p>
     <p>
         Native foreground subagents return a result before the parent continues;
         background subagents let it keep working and return their result later.
         Open WebUI owns that orchestration. With Lathe, parent and child work in
-        the same user's filesystem, while their Python sessions stay separate.
+        the same user's sandbox and files, while each conversation keeps its own interpreter.
     </p>
 </section>
 
@@ -91,7 +91,7 @@
             Lathe v1, captured October 20, 2026: give GLM 5.3 Flash raw repair-café
             records, start with quick Python analytics, build an HTML infographic
             from the findings, then say “Serve it up, private.”
-            The sandbox's outbound Internet is blocked. This is real model output,
+            The sandbox's egress to the Internet is blocked. This is real model output,
             not a scripted answer; review its conclusions before relying on them.
             <a href="https://github.com/rndmcnlly/lathe/actions/runs/39460102515">Capture evidence</a>
             · <a href="https://github.com/rndmcnlly/lathe/tree/main/demo-video">Capture source</a>
@@ -104,25 +104,25 @@
     <div class="section-label">Working model</div>
     <h2 class="section-title">An idle sandbox pauses</h2>
     <p>
-        A user returns to the same sandbox across conversations. When idle, it pauses
-        with its files, running programs, and in-memory Python state, and the next tool
-        call resumes it.
+        A user returns to the same sandbox across conversations. A sandbox is
+        <strong>running</strong>, <strong>paused</strong>, <strong>stopped</strong>, or
+        <strong>deleted</strong>, and any tool that needs it wakes it from paused or stopped.
     </p>
-    <p>
-        Work does not progress while a sandbox is paused. The default configuration
-        pauses an idle sandbox after about 15 minutes. Administrators can change this
-        interval, and may delete sandboxes unused for a long time.
-    </p>
+    <ul class="limit-list">
+        <li><strong>Paused</strong> keeps files, programs, and interpreter state, but nothing progresses. An idle sandbox pauses after about 15 minutes by default, and one left running pauses after a day; administrators set both. You can also ask for a pause.</li>
+        <li><strong>Stopped</strong> keeps files and settings; programs and interpreter state are gone. Stopping asks for your confirmation and is how to reboot: stop, then carry on.</li>
+        <li><strong>Deleted</strong> keeps nothing. Lathe deletes only with your confirmation, where the administrator allows it; an administrator's retention job may delete inactive sandboxes.</li>
+    </ul>
     <p>
         Conversation context is separate from sandbox state. Open WebUI handles
         conversation continuation and compaction; save important project context in
-        workspace files so a new conversation can discover it.
+        files in the workspace folder so a new conversation can discover it.
     </p>
     <p>
         Local file work, Python calculations, and self-contained reports remain useful
-        when sandbox Internet access is restricted. Cloning repositories, fetching
+        when the sandbox's egress is restricted. Cloning repositories, fetching
         data, and installing packages need permitted sources. Open WebUI's model
-        connection is separate from the sandbox's outbound network policy.
+        connection is separate from the sandbox's egress policy.
     </p>
 </section>
 
@@ -141,35 +141,35 @@
         </div>
         <div class="tool-card">
             <h3>glob · grep</h3>
-            <p>Find relevant files and search their contents without reading the whole workspace. These tools need ripgrep, supplied locally or from a reachable source.</p>
+            <p>Find relevant files and search their contents in the workspace folder without reading everything. These tools need ripgrep, supplied locally or from a reachable source.</p>
         </div>
         <div class="tool-card">
             <h3>view</h3>
-            <p>Inspect sandbox images with a vision-capable model: screenshots, charts, and rendered pages.</p>
+            <p>Put a sandbox image into the agent's input, for a vision-capable model: screenshots, charts, and rendered pages.</p>
         </div>
         <div class="tool-card">
             <h3>show</h3>
-            <p>Put images or interactive HTML reports directly in the chat for you, without sending them through the model's context. Tooltips and filters work; the page cannot reach the network.</p>
+            <p>Put images or interactive HTML reports in front of you in the conversation, without adding them to the agent's input. Tooltips and filters work; the report cannot reach the network.</p>
         </div>
         <div class="tool-card">
             <h3>interpret</h3>
-            <p>Run Python in a chat-scoped REPL whose variables survive between calls.</p>
+            <p>Run Python in the conversation's interpreter, whose variables survive between calls and pauses, but not a stop.</p>
         </div>
         <div class="tool-card">
             <h3>peek · poke</h3>
-            <p>Observe and operate a shared Linux desktop. Open it yourself to log in, then tell the agent when to resume. Screenshots need a vision-capable model and become part of the conversation.</p>
+            <p>Observe and operate the sandbox's shared desktop. Open it yourself to log in, then tell the agent to continue. Screenshots need a vision-capable model and are stored with the conversation.</p>
         </div>
         <div class="tool-card">
             <h3>expose</h3>
-            <p>Open a running service or the shared desktop with explicit private or public access. Prefer private for desktops and logged-in sessions. The agent starts and checks it first.</p>
+            <p>Give you a preview of a running service or the shared desktop, with explicit private or public access. Prefer private for desktops and logged-in accounts. The agent starts and checks the service first.</p>
         </div>
         <div class="tool-card">
             <h3>onboard · lathe</h3>
-            <p>Load project instructions and consult the model-facing manual.</p>
+            <p>Load a project's AGENTS.md and skills, and consult the agent-facing manual.</p>
         </div>
         <div class="tool-card">
-            <h3>destroy</h3>
-            <p>With confirmation, permanently remove the sandbox and its workspace.</p>
+            <h3>pause · stop · destroy</h3>
+            <p>Pause the sandbox, keeping everything. With your confirmation, stop it (programs and interpreter state end) or, where allowed, delete it permanently.</p>
         </div>
     </div>
 </section>
@@ -182,20 +182,20 @@
         Some browser chores are tedious but sit behind a login: downloading a year
         of statements, filling the same form fifty times, checking a dashboard
         that has no API. The sandbox has a desktop that both of you can reach.
-        The model sees it through screenshots and sends mouse and keyboard input.
+        The agent sees it through screenshots and sends mouse and keyboard input.
         You see it in a browser tab and use it like any remote desktop.
     </p>
     <ol class="handoff-list">
         <li>Ask for the task and say you will handle the login.</li>
-        <li>The model starts the desktop and a browser, goes to the login page, and sends you a private desktop link.</li>
-        <li>It stops clicking and taking screenshots. You open the link, confirm your identity if the deployment asks, then sign in to the site.</li>
-        <li>Reply “ready” in chat. The model takes a fresh screenshot and carries on.</li>
+        <li>The agent starts the desktop and a browser, goes to the login page, and sends you a private desktop preview.</li>
+        <li>It stops clicking and taking screenshots. You open the preview, confirm your identity if the deployment asks, then sign in to the site.</li>
+        <li>Reply “ready” in the conversation. The agent takes a fresh screenshot and carries on.</li>
     </ol>
     <p>
-        Your password stays out of the chat, but the logged-in session does not
+        Your password stays out of the conversation, but the logged-in account does not
         stay out of the agent's reach: anything running in the sandbox can use it.
         Log in only to accounts you would let the agent act in, and log out or
-        ask the model to close the browser when you are done. The pause during
+        ask the agent to close the browser when you are done. The handoff during
         your login is an agreement, not a lock, so watch for unexpected input.
     </p>
 </section>
@@ -204,7 +204,7 @@
 <section class="section">
     <div class="section-label">Workflows</div>
     <h2 class="section-title">What to ask for</h2>
-    <p>Users describe the outcome. The model decides which tools to call.</p>
+    <p>Users describe the outcome. The agent decides which tools to call.</p>
     <ul class="recipe-list">
         <li>
             <span class="recipe-label">Understand existing work</span>
@@ -216,7 +216,7 @@
         </li>
         <li>
             <span class="recipe-label">Share a service</span>
-            <span class="recipe-desc">“Start the dashboard and send me a private link.”</span>
+            <span class="recipe-desc">“Start the dashboard and send me a private preview.”</span>
         </li>
         <li>
             <span class="recipe-label">Check in parallel</span>
@@ -228,24 +228,24 @@
         </li>
         <li>
             <span class="recipe-label">Hand off a login</span>
-            <span class="recipe-desc">“Open the library's site on the desktop and send me a private link. Wait while I sign in, then export my loan history.”</span>
+            <span class="recipe-desc">“Open the library's site on the desktop and send me a private preview. Wait while I sign in, then export my loan history.”</span>
         </li>
         <li>
             <span class="recipe-label">Continue elsewhere</span>
-            <span class="recipe-desc">“Save a project summary in the workspace for our next conversation.”</span>
+            <span class="recipe-desc">“Save a project summary in the workspace folder for our next conversation.”</span>
         </li>
     </ul>
     <p>
-        Editors, terminals, and file browsers are optional applications, not bundled
-        Lathe services. They need an existing installation or an approved, reachable
-        source. An administrator may supply an optional public or intranet agent
-        handbook; none is configured by default. This website is the user overview,
-        not that handbook.
+        Editors, terminals, and file browsers are optional applications in the
+        sandbox, not bundled Lathe services. They need an existing installation or an approved, reachable
+        source. An administrator may supply an optional public or intranet
+        handbook for the agent; none is configured by default. This website is the
+        user overview, not that handbook.
     </p>
     <p>
         With your approval, a proven procedure can become a skill in the sandbox.
         Fresh conversations can discover and reuse those saved skills alongside
-        project instructions. Lathe discovers existing skills; it does not install
+        each project's AGENTS.md. Lathe discovers existing skills; it does not install
         an app catalog or automatically save, regenerate, or overwrite procedures.
     </p>
 </section>
@@ -255,12 +255,12 @@
     <div class="section-label">Trust and retention</div>
     <h2 class="section-title">Know where the work goes</h2>
     <ul class="limit-list trust-list">
-        <li><strong>Sandbox data lives in Daytona.</strong> Lathe labels each sandbox with the Open WebUI user's email. Files survive idle pauses until the sandbox is destroyed or an administrator removes it.</li>
-        <li><strong>User environment variables are credentials entrusted to the agent.</strong> Lathe injects them into model-directed shell commands. The model can print them, inspect process environments, or read generated command wrappers. Use scoped, revocable credentials.</li>
-        <li><strong>Choose the preview's access mode.</strong> Every HTTP exposure is explicitly public or private. Private previews require the deployment's authentication wrapper and never downgrade to public. Public previews may use a direct signed bearer URL when wrapping is unavailable, where the request permits it. Upstream access defaults to 24 hours; the tool reports wrapper expiry separately. Sharing access does not keep a stopped service or sandbox running.</li>
-        <li><strong>Shown images and reports stay in the chat.</strong> Open WebUI saves them with the conversation, and an HTML report runs again each time you open it, isolated from your account and the network.</li>
-        <li><strong>Desktop screenshots stay in the chat.</strong> Each screenshot the model takes is saved with the conversation in Open WebUI, along with whatever was on screen. A public desktop link lets anyone who has it control the desktop and the accounts logged in there; ask for private.</li>
-        <li><strong>Deletion destroys the workspace.</strong> Automatic sandbox deletion is disabled by default, but an admin can change that policy. Export important results or commit them to a remote repository before sandbox destruction.</li>
+        <li><strong>Sandbox data lives in Daytona.</strong> Lathe labels each sandbox with the Open WebUI user's email. Files survive pauses and stops until the sandbox is deleted.</li>
+        <li><strong>User environment variables are credentials entrusted to the agent.</strong> Lathe injects them into every command the agent runs. The agent can print them, inspect process environments, or read generated command wrappers. Use scoped, revocable credentials.</li>
+        <li><strong>Choose each preview's access policy.</strong> Every preview is explicitly private (only you, after signing in through the deployment's preview wrapper) or public (anyone with the URL). Private never downgrades to public. Without a wrapper, a public preview without fixed headers may be Daytona's direct URL, a bearer link. The direct URL lasts 24 hours by default; the tool reports the wrapper's lease separately. A preview does not keep its service running or its sandbox awake.</li>
+        <li><strong>Shown images and reports are stored with the conversation.</strong> Open WebUI saves them, and an HTML report runs again each time you open it, isolated from your account and the network.</li>
+        <li><strong>Desktop screenshots are stored with the conversation.</strong> Each screenshot the agent takes is saved by Open WebUI, along with whatever was on screen. A public desktop preview lets anyone with the URL control the desktop and the accounts logged in there; ask for private.</li>
+        <li><strong>Deletion destroys the sandbox.</strong> Lathe never deletes a sandbox on its own, but an administrator may run a retention job that deletes inactive ones, or let you delete yours after confirmation. Export important results or commit them to a remote repository first.</li>
         <li><strong>Updates are manual.</strong> Open WebUI stores the uploaded copy of <code>lathe.py</code>. An installed deployment does not receive fixes merely because the GitHub repository changed, and Lathe has no built-in update or notification mechanism.</li>
     </ul>
 </section>
@@ -270,7 +270,7 @@
     <div class="section-label">Administration</div>
     <h2 class="section-title">Install deliberately</h2>
     <p>
-        Lathe is a single Python file installed as an
+        Lathe is a toolkit: a single Python file installed as an
         <a href="https://docs.openwebui.com/features/extensibility/plugin/tools/">Open WebUI Tool</a>.
         It runs inside Open WebUI and receives an account-wide Daytona API key, so
         administrators should review the source and record the installed version.
@@ -279,7 +279,7 @@
     </p>
     <p>
         The <a href="https://github.com/rndmcnlly/lathe#readme">administrator README</a>
-        covers installation, manual updates, valves, security, and verification.
+        covers installation, manual updates, valves, security, and qualification.
         The <a href="https://github.com/rndmcnlly/lathe/blob/main/SECURITY.md">security policy</a>
         defines support and explains how to obtain security fixes.
     </p>
