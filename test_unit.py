@@ -149,6 +149,7 @@ def module(request, monkeypatch):
     return module
 
 
+@pytest.mark.story("schema-is-the-contract", "loads-as-owui-loads-it")
 def test_tools_interface(module):
     methods = dict(inspect.getmembers(module.Tools(), inspect.ismethod))
     assert {n for n in methods if not n.startswith("_")} == set(EXPECTED_SCHEMA)
@@ -205,6 +206,7 @@ def test_tools_interface(module):
     ("expose", {"target": "http:5000", "access": "public", "public_headers_acknowledged": 1}, "public_headers_acknowledged", "bool", "int"),
     ("expose", {"target": "http:5000", "access": "public", "public_headers_acknowledged": "true"}, "public_headers_acknowledged", "bool", "str"),
 ])
+@pytest.mark.story("misuse-refused-with-the-fix")
 async def test_bad_types_rejected_before_io(
     module, monkeypatch, name, kwargs, location, expected, actual,
 ):
@@ -224,6 +226,7 @@ async def test_bad_types_rejected_before_io(
     ("view", {"path": "/image"}),
     ("expose", {"target": "http:5000", "access": "private", "tag": "files"}),
 ])
+@pytest.mark.story("schema-is-the-contract")
 async def test_valid_types_pass_wrapper_boundary(module, monkeypatch, name, kwargs):
     context = AsyncMock(return_value="accepted")
     monkeypatch.setattr(module, "_tool_context", context)
@@ -231,6 +234,7 @@ async def test_valid_types_pass_wrapper_boundary(module, monkeypatch, name, kwar
     context.assert_awaited_once()
 
 
+@pytest.mark.story("schema-is-the-contract")
 async def test_valid_lathe_string_passes_wrapper_boundary(module):
     assert "Lathe toolkit version:" in await module.Tools().lathe("version")
 
@@ -240,6 +244,7 @@ async def test_valid_lathe_string_passes_wrapper_boundary(module):
     {"upstream_headers": {7: "secret-value-canary"}},
     {"upstream_headers": {"Authorization": ["secret-value-canary"]}},
 ])
+@pytest.mark.story("misuse-refused-with-the-fix", "credentials-stay-server-side")
 async def test_validation_never_renders_inputs_or_dictionary_key_locations(module, monkeypatch, kwargs):
     context = AsyncMock(side_effect=AssertionError("invalid input reached I/O"))
     monkeypatch.setattr(module, "_tool_context", context)
@@ -250,6 +255,7 @@ async def test_validation_never_renders_inputs_or_dictionary_key_locations(modul
 
 
 @pytest.mark.parametrize("items", [("secret",), [7], [{"secret-key": False}]])
+@pytest.mark.story("misuse-refused-with-the-fix")
 async def test_factory_strictly_validates_nested_list_members(module, monkeypatch, items):
     async def core(items: list[dict[str, str]]) -> str:
         raise AssertionError("invalid input reached core")
@@ -262,6 +268,7 @@ async def test_factory_strictly_validates_nested_list_members(module, monkeypatc
 
 
 @pytest.mark.parametrize("start", ["1", 1.0, None])
+@pytest.mark.story("misuse-refused-with-the-fix")
 async def test_strict_validation_does_not_coerce_json_scalars(module, monkeypatch, start):
     context = AsyncMock(side_effect=AssertionError("invalid input reached I/O"))
     monkeypatch.setattr(module, "_tool_context", context)
@@ -269,6 +276,7 @@ async def test_strict_validation_does_not_coerce_json_scalars(module, monkeypatc
     context.assert_not_called()
 
 
+@pytest.mark.story("schema-is-the-contract")
 async def test_strict_validation_accepts_python_builtin_subclasses(module, monkeypatch):
     class Offset(int):
         pass
@@ -278,6 +286,7 @@ async def test_strict_validation_accepts_python_builtin_subclasses(module, monke
     context.assert_awaited_once()
 
 
+@pytest.mark.story("loads-as-owui-loads-it")
 async def test_loaded_wrapper_dispatches_typed_arguments(module, monkeypatch, tmp_path):
     observed = []
     monkeypatch.setattr(module, "_ensure_sandbox", AsyncMock(return_value=("sb", None)))
@@ -306,6 +315,7 @@ def script_call(kind, function, *args):
 
 
 @pytest.mark.parametrize("content", ["", "café\n世界\n", "it's a \\\"test\\\"\nlast"])
+@pytest.mark.story("files-round-trip-exactly")
 def test_write_roundtrip(tmp_path, content):
     path = tmp_path / "nested" / "it's a test.txt"
     for value in ("old content", content):
@@ -320,6 +330,7 @@ def test_write_roundtrip(tmp_path, content):
     (-5, -3, [6, 7]), (-5, 9, [6, 7, 8]), (3, -3, [3, 4, 5, 6, 7]),
     (0, 3, [1, 2]), (5, 3, []), (50, 0, []),
 ])
+@pytest.mark.story("files-round-trip-exactly")
 def test_read_ranges(tmp_path, start, stop, selected):
     path = tmp_path / "lines.txt"
     path.write_text("".join(f"line{i}\n" for i in range(1, 11)))
@@ -333,6 +344,7 @@ def test_read_ranges(tmp_path, start, stop, selected):
     ("foo", "baz", True, "baz bar baz\n", False),
     ("bar", "it's\na test", False, "foo it's\na test foo\n", False),
 ])
+@pytest.mark.story("edits-unambiguous")
 def test_edit_is_unambiguous_or_non_destructive(tmp_path, old, new, all_, expected, error):
     path = tmp_path / "edit.txt"
     path.write_text("foo bar foo\n")
@@ -341,6 +353,7 @@ def test_edit_is_unambiguous_or_non_destructive(tmp_path, old, new, all_, expect
     assert path.read_text() == expected
 
 
+@pytest.mark.story("reads-and-searches-bounded")
 def test_read_limit_and_missing_file(tmp_path):
     path = tmp_path / "large.txt"
     assert script_call("READ", "read_file", str(path), 1, 0).startswith("Error:")
@@ -349,6 +362,7 @@ def test_read_limit_and_missing_file(tmp_path):
     assert len(script_call("READ", "read_file", str(path), 1, 0).splitlines()[1:]) == 2000
 
 
+@pytest.mark.story("reads-and-searches-bounded")
 def test_positive_read_streams_without_unbounded_read(tmp_path):
     path = tmp_path / "large.txt"
     path.write_text("".join(f"line{i}\n" for i in range(100_000)))
@@ -389,6 +403,7 @@ def tree(tmp_path):
 
 @pytest.mark.parametrize("kind", ["GLOB", "GREP"])
 @pytest.mark.parametrize("budget", [1, 4, 100])
+@pytest.mark.story("reads-and-searches-bounded")
 def test_rg_search_bounds_and_concrete_evidence(tree, kind, budget):
     result = script_call(kind, "search", str(tree), None if kind == "GLOB" else "needle", "**/*.{py,txt}", budget)
     header, *body = result.splitlines()
@@ -405,6 +420,7 @@ def test_rg_search_bounds_and_concrete_evidence(tree, kind, budget):
 
 
 @pytest.mark.parametrize("kind", ["GLOB", "GREP"])
+@pytest.mark.story("search-uses-standard-grammar")
 def test_rg_globs_use_standard_braces_and_relative_scope(tree, kind):
     def search(scope):
         return script_call(kind, "search", str(tree), None if kind == "GLOB" else "needle", scope, 100)
@@ -415,6 +431,7 @@ def test_rg_globs_use_standard_braces_and_relative_scope(tree, kind):
     assert search("**/*.py,**/*.txt").startswith("0 results")
 
 
+@pytest.mark.story("reads-and-searches-bounded", "search-uses-standard-grammar")
 def test_rg_regex_errors_binary_and_large_output(tmp_path):
     root = tmp_path.resolve()
     (root / "binary").write_bytes(b"needle\0" * 1000)
@@ -431,6 +448,7 @@ def test_rg_regex_errors_binary_and_large_output(tmp_path):
 
 
 @pytest.mark.parametrize("fault", [None, "digest", "url", "member"])
+@pytest.mark.story("first-call-just-works")
 def test_rg_blank_sandbox_acquisition_is_verified_and_cached(tmp_path, monkeypatch, fault):
     # Execute the production bootstrap with an in-memory HTTPS fixture and a
     # real tar archive. No dependency on rg being installed in the test process.
@@ -480,6 +498,7 @@ def test_rg_blank_sandbox_acquisition_is_verified_and_cached(tmp_path, monkeypat
     ("read", {}), ("write", {"content": "x"}),
     ("edit", {"old_string": "x", "new_string": "y"}), ("view", {}),
 ])
+@pytest.mark.story("misuse-refused-with-the-fix")
 async def test_relative_file_path_never_reaches_http(tools, name, kwargs):
     result = await getattr(lathe, "_core_" + name)(tools.valves, "sb", None, path="relative", **kwargs)
     assert "absolute path" in result
@@ -487,6 +506,7 @@ async def test_relative_file_path_never_reaches_http(tools, name, kwargs):
 
 @pytest.mark.parametrize("kind", ["glob", "grep"])
 @pytest.mark.parametrize("budget,expected", [(0, 1), (999, 500)])
+@pytest.mark.story("search-uses-standard-grammar")
 async def test_search_core_executes_quoted_arguments_and_clamps(tools, tmp_path, transport, kind, budget, expected):
     (tmp_path / "a'quoted.txt").write_text("needle's marker\n" * 600)
     def handler(request):
@@ -500,6 +520,7 @@ async def test_search_core_executes_quoted_arguments_and_clamps(tools, tmp_path,
     assert str(tmp_path / "a'quoted.txt") in result
 
 
+@pytest.mark.story("files-round-trip-exactly")
 async def test_file_core_http_roundtrip(tools, tmp_path, transport):
     # Execute the actual HTTP command locally: covers quoting and argument
     # assembly as well as real disk effects, rather than echoing canned text.
@@ -520,18 +541,21 @@ async def test_file_core_http_roundtrip(tools, tmp_path, transport):
 
 
 @pytest.mark.parametrize("raw", ["invalid", "[]", '{"BAD-KEY":"x"}', '{"A":1}'])
+@pytest.mark.story("misuse-refused-with-the-fix")
 def test_invalid_environment_rejected(raw):
     with pytest.raises(ValueError):
         lathe._parse_env_vars(raw)
 
 
 @pytest.mark.parametrize("key", ["name", "labels", "volumes"])
+@pytest.mark.story("creation-cannot-steal-identity")
 def test_create_overrides_cannot_replace_identity(key):
     with pytest.raises(ValueError, match=key):
         lathe._parse_create_overrides(json.dumps({key: "override"}))
     assert lathe._parse_create_overrides('{"cpu":2}') == {"cpu": 2}
 
 
+@pytest.mark.story("failure-never-looks-like-success", "secrets-are-agent-visible")
 def test_bash_script_preserves_environment_and_failure(tmp_path):
     value = "it's $HOME `whoami`\n世界"
     pairs = lathe._parse_env_vars(json.dumps({"SECRET": value}))
@@ -551,6 +575,7 @@ def test_bash_script_preserves_environment_and_failure(tmp_path):
     # macOS ships Bash 3 (no BASHPID); Linux sidecar PIDs are a live-suite concern.
 
 
+@pytest.mark.story("sandbox-side-records-bounded")
 async def test_completed_bash_retention_is_bounded(tools, monkeypatch, tmp_path, transport):
     root = tmp_path / "lathe"
     monkeypatch.setattr(lathe, "_EPHEMERAL_ROOT", str(root))
@@ -653,6 +678,7 @@ async def test_completed_bash_retention_is_bounded(tools, monkeypatch, tmp_path,
 
 
 @pytest.mark.parametrize("failure", [400, 503, "timeout", "missing-id"])
+@pytest.mark.story("failure-never-looks-like-success")
 async def test_bash_launch_failure_preserves_evidence_unless_rejected(tools, sandbox, http, failure):
     requests = []
 
@@ -684,6 +710,7 @@ async def test_bash_launch_failure_preserves_evidence_unless_rejected(tools, san
     assert requests.count(("POST", "/sb/processes")) == 2
 
 
+@pytest.mark.story("failure-never-looks-like-success")
 async def test_signaled_bash_reports_failure_even_with_output(tools, sandbox, http, clock):
     def handler(request):
         if launches_bash(request):
@@ -707,6 +734,7 @@ async def test_signaled_bash_reports_failure_even_with_output(tools, sandbox, ht
     ("python3 -c 'import sys; sys.stdout.buffer.write(bytes([255]) * 20000)'", 20000),
     ("python3 -c 'print(\"[Backgrounded after\" * 4000)'", 76001),
 ])
+@pytest.mark.story("long-work-backgrounds")
 async def test_bash_large_log_survives_unrelated_chat(tools, sandbox, http, monkeypatch, tmp_path, clock, command, log_size):
     monkeypatch.setattr(lathe, "_EPHEMERAL_ROOT", str(tmp_path / "lathe"))
     for chat in ("a", "b"):
@@ -759,6 +787,7 @@ async def test_bash_large_log_survives_unrelated_chat(tools, sandbox, http, monk
 
 
 @pytest.mark.parametrize("start,stop", [(1, 0), (-1, 0), (1, -1)])
+@pytest.mark.story("reads-and-searches-bounded")
 def test_read_oversized_line_has_explicit_byte_preview(tmp_path, start, stop):
     path = tmp_path / "huge.txt"
     path.write_text("é" * 500000 + "\nlast\n")
@@ -772,6 +801,7 @@ def test_read_oversized_line_has_explicit_byte_preview(tmp_path, start, stop):
 
 @pytest.mark.parametrize("newline", ["\r", "\r\n", "\n"])
 @pytest.mark.parametrize("start,stop", [(2, 0), (-2, 0), (1, -1)])
+@pytest.mark.story("files-round-trip-exactly")
 def test_bounded_read_preserves_universal_newlines(tmp_path, newline, start, stop):
     path = tmp_path / "newlines.txt"
     path.write_bytes(newline.join(["a", "b", "c", ""]).encode())
@@ -782,6 +812,7 @@ def test_bounded_read_preserves_universal_newlines(tmp_path, newline, start, sto
     assert "\r" not in result
 
 
+@pytest.mark.story("reads-and-searches-bounded")
 def test_read_byte_clipping_labels_requested_not_shown_range(tmp_path):
     path = tmp_path / "numbering.txt"
     path.write_text(("x" * 24 + "\n") * 2000)
@@ -793,6 +824,7 @@ def test_read_byte_clipping_labels_requested_not_shown_range(tmp_path):
 
 @pytest.mark.parametrize("background", [False, True])
 @pytest.mark.parametrize("failure", ["http", "script", "malformed"])
+@pytest.mark.story("failure-never-looks-like-success")
 async def test_bash_preview_failure_preserves_lifecycle(
     tools, sandbox, http, monkeypatch, tmp_path, clock, background, failure,
 ):
@@ -842,6 +874,7 @@ async def test_bash_preview_failure_preserves_lifecycle(
     assert not (log.parent / "lease").exists(), "lease release must survive a preview failure"
 
 
+@pytest.mark.story("failure-never-looks-like-success")
 async def test_failed_write_does_not_emit_success(tools, sandbox, http, tmp_path):
     tools._chat_state["chat"] = {"init": True, "pending": []}
     parent_file = tmp_path / "not-a-directory"
@@ -861,6 +894,7 @@ async def test_failed_write_does_not_emit_success(tools, sandbox, http, tmp_path
 
 
 @pytest.mark.parametrize("text", ["", "short\ntext", "x\n" * 3000, ("é" * 100 + "\n") * 600])
+@pytest.mark.story("reads-and-searches-bounded")
 def test_output_tail_is_bounded_and_recoverable(text):
     output, truncated, meta = lathe._truncate_tail(text)
     assert len(output.encode()) <= 50 * 1024
@@ -876,6 +910,7 @@ def test_output_tail_is_bounded_and_recoverable(text):
 
 
 @pytest.mark.parametrize("build_script", [lathe._build_onboard_script, lathe._build_snapshot_script])
+@pytest.mark.story("project-context-on-request")
 def test_onboarding_merges_global_and_project_skills(tmp_path, build_script):
     home = tmp_path / "home"
     project = tmp_path / "it's a project"
@@ -908,6 +943,7 @@ def test_onboarding_merges_global_and_project_skills(tmp_path, build_script):
 
 @pytest.mark.parametrize("existing", [False, True])
 @pytest.mark.parametrize("build_script", [lathe._build_onboard_script, lathe._build_snapshot_script])
+@pytest.mark.story("project-context-on-request")
 def test_onboarding_announces_skill_locations_even_without_skills(tmp_path, existing, build_script):
     home = tmp_path / "home"
     project = tmp_path / "project"
@@ -924,6 +960,7 @@ def test_onboarding_announces_skill_locations_even_without_skills(tmp_path, exis
 
 @pytest.mark.parametrize("build_script", [lathe._build_onboard_script, lathe._build_snapshot_script])
 @pytest.mark.parametrize("xdg", [False, True])
+@pytest.mark.story("project-context-on-request", "neighbors-share-sandbox")
 def test_skill_catalog_scopes_precedence_and_read_only_discovery(tmp_path, build_script, xdg):
     home = tmp_path / "home"
     project = tmp_path / "project"
@@ -990,6 +1027,7 @@ def test_skill_catalog_scopes_precedence_and_read_only_discovery(tmp_path, build
             assert "- **file-browser**:" not in result
 
 
+@pytest.mark.story("agent-orients-once")
 def test_auto_init_scans_default_workspace_skills(tmp_path):
     home = tmp_path / "home"
     result = lathe._render_context(run_script(lathe._SNAPSHOT_SCRIPT, env={**os.environ, "HOME": str(home)}))
@@ -998,6 +1036,7 @@ def test_auto_init_scans_default_workspace_skills(tmp_path):
 
 
 @pytest.mark.parametrize("build_script", [lathe._build_onboard_script, lathe._build_snapshot_script])
+@pytest.mark.story("project-context-on-request")
 def test_skill_catalog_real_yaml_and_malformed_neighbors(tmp_path, build_script):
     project = tmp_path / "project"
     root = project / ".agents/skills"
@@ -1042,6 +1081,7 @@ def test_skill_catalog_real_yaml_and_malformed_neighbors(tmp_path, build_script)
         assert f"`{root / name / 'SKILL.md'}`" in result
 
 
+@pytest.mark.story("agent-orients-once")
 async def test_onboard_and_first_snapshot_render_yaml_on_host(tools, sandbox, monkeypatch, http, tmp_path):
     skill = tmp_path / ".agents/skills/example/SKILL.md"
     skill.parent.mkdir(parents=True)
@@ -1072,6 +1112,7 @@ async def test_onboard_and_first_snapshot_render_yaml_on_host(tools, sandbox, mo
 
 
 @pytest.mark.parametrize("wrapped", [False, True])
+@pytest.mark.story("manual-on-demand")
 async def test_rendered_manual(tools, wrapped):
     tools.valves.preview_wrapper_url = "https://wrapper.test" if wrapped else ""
     for page in tools._MANPAGES:
@@ -1085,6 +1126,7 @@ async def test_rendered_manual(tools, wrapped):
 
 
 @pytest.mark.parametrize("configured", [False, True])
+@pytest.mark.story("agent-orients-once")
 async def test_chat_init_and_notice_delivery(tools, transport, configured):
     if configured:
         tools.valves.onboarding_instructions = "Use /opt/intranet packages. Keep ${HOME} literal."
@@ -1114,6 +1156,7 @@ async def test_chat_init_and_notice_delivery(tools, transport, configured):
 
 
 @pytest.mark.parametrize("field", ["onboarding_instructions", "handbook_url"])
+@pytest.mark.story("guidance-reaches-agent-literally")
 async def test_installation_manual_guidance_is_literal_and_optional(tools, field):
     assert getattr(tools.valves, field) == ""
     assert lathe._installation_guidance(tools.valves) == ""
@@ -1129,6 +1172,7 @@ async def test_installation_manual_guidance_is_literal_and_optional(tools, field
         assert await tools.lathe(page) == before[page]
 
 
+@pytest.mark.story("guidance-reaches-agent-literally", "agent-orients-once")
 async def test_first_image_queues_admin_guidance(tools, monkeypatch, http):
     monkeypatch.setattr(lathe, "_ensure_sandbox", AsyncMock(return_value=("sb", None)))
     tools.valves.onboarding_instructions = "Use the local package mirror."
@@ -1155,6 +1199,7 @@ async def test_first_image_queues_admin_guidance(tools, monkeypatch, http):
 
 @pytest.mark.parametrize("tool", ["read", "view"])
 @pytest.mark.parametrize("failure", ["http", "missing"])
+@pytest.mark.story("agent-orients-once")
 async def test_first_failure_delivers_context_once(tools, monkeypatch, http, tmp_path, tool, failure):
     monkeypatch.setattr(lathe, "_ensure_sandbox", AsyncMock(
         side_effect=[("sb", "sandbox recreated"), ("sb", None)]))
@@ -1192,6 +1237,7 @@ async def test_first_failure_delivers_context_once(tools, monkeypatch, http, tmp
 
 
 @pytest.mark.parametrize("prefix", ["", "earlier output\n" * 10000], ids=["short", "large"])
+@pytest.mark.story("long-work-backgrounds")
 async def test_background_bash_poll_delivers_once(tools, sandbox, http, clock, tmp_path, monkeypatch, prefix):
     monkeypatch.setattr(lathe, "_EPHEMERAL_ROOT", str(tmp_path))
     log = tmp_path / "cmd" / "job" / "log"
@@ -1277,6 +1323,7 @@ async def let_pollers_finish():
         await asyncio.sleep(0)
 
 
+@pytest.mark.story("long-work-backgrounds", "many-workers-one-truth")
 async def test_poller_does_not_strand_notice_on_its_worker(tools, sandbox, http, clock, tmp_path, monkeypatch):
     # Worker A's poller sees the job finish while the chat is idle; the next
     # call lands on worker B. B must report it, and A must not report it again.
@@ -1293,6 +1340,7 @@ async def test_poller_does_not_strand_notice_on_its_worker(tools, sandbox, http,
     assert "Background job completed" not in on_a
 
 
+@pytest.mark.story("long-work-backgrounds")
 async def test_poller_fast_path_reports_on_any_tool_of_its_worker(tools, sandbox, http, clock, tmp_path, monkeypatch):
     monkeypatch.setattr(lathe, "_EPHEMERAL_ROOT", str(tmp_path / "lathe"))
     two_workers(tools)
@@ -1307,6 +1355,7 @@ async def test_poller_fast_path_reports_on_any_tool_of_its_worker(tools, sandbox
     assert "Background job completed" not in await tools.read(str(target), __user__=USER, __chat_id__="chat")
 
 
+@pytest.mark.story("long-work-backgrounds")
 async def test_command_whose_watcher_died_still_reports_once(tools, sandbox, http, clock, tmp_path, monkeypatch):
     # Intent before effect: the launch script registered the notice, so a
     # foreground call that dies midway cannot lose the command's outcome.
@@ -1323,6 +1372,7 @@ async def test_command_whose_watcher_died_still_reports_once(tools, sandbox, htt
             "true", workdir=str(tmp_path), __user__=USER, __chat_id__="chat")
 
 
+@pytest.mark.story("long-work-backgrounds")
 async def test_foreground_result_is_never_reported_again(tools, sandbox, http, clock, tmp_path, monkeypatch):
     monkeypatch.setattr(lathe, "_EPHEMERAL_ROOT", str(tmp_path / "lathe"))
     other_worker = two_workers(tools)
@@ -1334,6 +1384,7 @@ async def test_foreground_result_is_never_reported_again(tools, sandbox, http, c
             "true", workdir=str(tmp_path), __user__=USER, __chat_id__="chat")
 
 
+@pytest.mark.story("long-work-backgrounds")
 async def test_released_background_job_reports_its_real_duration(tools, sandbox, http, clock, tmp_path, monkeypatch):
     # The poller's release deletes CMD/pid before any tool call claims the
     # notice (production chat af745571 reported "took 0s" for a 40 s job).
@@ -1349,6 +1400,7 @@ async def test_released_background_job_reports_its_real_duration(tools, sandbox,
     assert int(re.search(r"\(took (\d+)s\)", later).group(1)) >= 2  # exact values: fixed-mtime test
 
 
+@pytest.mark.story("long-work-backgrounds")
 async def test_notice_duration_uses_sandbox_start_and_end(tools, sandbox, http, tmp_path, monkeypatch):
     monkeypatch.setattr(lathe, "_EPHEMERAL_ROOT", str(tmp_path))
     job = tmp_path / "cmd" / "job"
@@ -1370,6 +1422,7 @@ async def test_notice_duration_uses_sandbox_start_and_end(tools, sandbox, http, 
     assert len(notices) == 1 and "took 42s" in notices[0]
 
 
+@pytest.mark.story("long-work-backgrounds", "many-workers-one-truth")
 async def test_background_notice_survives_lost_poller_on_another_worker(
     tools, sandbox, http, clock, tmp_path, monkeypatch,
 ):
@@ -1399,6 +1452,7 @@ async def test_background_notice_survives_lost_poller_on_another_worker(
             "true", workdir=str(tmp_path), __user__=USER, __chat_id__="chat")
 
 
+@pytest.mark.story("long-work-backgrounds")
 async def test_poller_treats_expired_process_record_as_finished(tools, http, clock, tmp_path, monkeypatch):
     # Daytona drops finished process records on its own schedule.
     monkeypatch.setattr(lathe, "_EPHEMERAL_ROOT", str(tmp_path))
@@ -1419,6 +1473,7 @@ async def test_poller_treats_expired_process_record_as_finished(tools, http, clo
     assert (job / "reap").exists(), "the finished job was not released"
 
 
+@pytest.mark.story("long-work-backgrounds")
 async def test_background_bash_poll_deadline(tools, http, clock, monkeypatch):
     tools._chat_state["chat"] = {"init": True, "pending": []}
     requests = []
@@ -1474,6 +1529,7 @@ def lifecycle(tools, transport):
     return calls, ensure
 
 
+@pytest.mark.story("first-call-just-works")
 async def test_started_tool_request_budget(tools, http):
     tools._chat_state["chat"] = {"init": True, "pending": []}
     calls = []
@@ -1495,6 +1551,7 @@ async def test_started_tool_request_budget(tools, http):
         assert calls[before:] == [SEARCH, GET, EXECUTE, EXECUTE]
 
 
+@pytest.mark.story("first-call-just-works")
 async def test_toolbox_url_comes_from_the_sandbox_region(tools, http):
     tools.valves.daytona_proxy_url = ""
     tools._chat_state["chat"] = {"init": True, "pending": []}
@@ -1516,6 +1573,7 @@ async def test_toolbox_url_comes_from_the_sandbox_region(tools, http):
 
 @pytest.mark.parametrize("initial", ["created", "stopped", "paused", "booting"])
 @pytest.mark.parametrize("failure", ["http", "timeout", "mkdir"])
+@pytest.mark.story("first-call-just-works")
 async def test_startup_readiness_retries_and_creates_workspace(
     tools, transport, clock, tmp_path, initial, failure,
 ):
@@ -1554,6 +1612,7 @@ async def test_startup_readiness_retries_and_creates_workspace(
 
 
 @pytest.mark.parametrize("failure", ["http", "timeout", "mkdir"])
+@pytest.mark.story("upstream-failure-legible")
 async def test_started_workspace_failure_never_runs_tool(tools, http, clock, failure):
     tools._chat_state["chat"] = {"init": True, "pending": []}
     calls = []
@@ -1578,6 +1637,7 @@ async def test_started_workspace_failure_never_runs_tool(tools, http, clock, fai
     assert len(calls) == 3 and clock() == 0
 
 
+@pytest.mark.story("upstream-failure-legible")
 async def test_startup_workspace_failure_is_bounded(tools, transport, clock):
     attempts = []
 
@@ -1603,6 +1663,7 @@ async def test_startup_workspace_failure_is_bounded(tools, transport, clock):
     ("deleted", 200, {"test": USER["email"]}), ("running", 404, {}),
     ("running", 200, {"test": "someone-else@example.test"}), ("running", 200, {}),
 ])
+@pytest.mark.story("never-touch-what-it-does-not-own", "provisioning-elsewhere")
 async def test_stale_discovery_never_selects_sandbox(tools, transport, status, code, labels):
     tools.valves.auto_create_sandbox = False
     tools.valves.sandbox_missing_message = "provision externally"
@@ -1621,6 +1682,7 @@ async def test_stale_discovery_never_selects_sandbox(tools, transport, status, c
     assert calls == [SEARCH, GET]
 
 
+@pytest.mark.story("never-touch-what-it-does-not-own")
 async def test_deleted_ghosts_in_search_do_not_make_association_ambiguous(tools, transport):
     states = {"ghost": "deleted", "leaving": "deleting", "sb": "running"}
 
@@ -1655,6 +1717,7 @@ def fake_creation(deleted=()):
     return state
 
 
+@pytest.mark.story("one-sandbox-per-user", "many-workers-one-truth")
 async def test_concurrent_first_calls_converge_by_idempotency_key(tools, transport):
     cloud = fake_creation()
     lookups = 0
@@ -1687,6 +1750,7 @@ async def test_concurrent_first_calls_converge_by_idempotency_key(tools, transpo
     assert len(cloud.bodies) == 2 and len(cloud.by_key) == 1
 
 
+@pytest.mark.story("one-sandbox-per-user")
 async def test_creation_walks_past_deleted_replays(tools, transport):
     cloud = fake_creation(deleted={"sb0", "sb1"})
 
@@ -1702,6 +1766,7 @@ async def test_creation_walks_past_deleted_replays(tools, transport):
     assert len(cloud.by_key) == 3
 
 
+@pytest.mark.story("one-sandbox-per-user", "fleet-legible")
 def test_create_request_uses_readable_display_name_without_changing_owner(tools):
     tools.valves.deployment_label = "chat.adamsmith.as/v2"
     request = lathe._create_request(tools.valves, "ada+lab@example.test")
@@ -1711,6 +1776,7 @@ def test_create_request_uses_readable_display_name_without_changing_owner(tools)
     assert request["name"] != other["name"]
 
 
+@pytest.mark.story("creation-cannot-steal-identity")
 async def test_create_request_carries_valves_and_protects_identity(tools, transport):
     cloud = fake_creation()
     v = tools.valves
@@ -1734,6 +1800,7 @@ async def test_create_request_carries_valves_and_protects_identity(tools, transp
             lathe._create_request(v, USER["email"])
 
 
+@pytest.mark.story("one-sandbox-per-user")
 async def test_creation_rejects_foreign_replay(tools, transport):
     def handler(request):
         if request.method == "POST":
@@ -1745,6 +1812,7 @@ async def test_creation_rejects_foreign_replay(tools, transport):
             await lathe._create_sandbox(tools.valves, USER["email"], client)
 
 
+@pytest.mark.story("refused-settings-reach-admin")
 async def test_refused_settings_reach_the_administrator(tools, transport):
     handler = transport(lambda r: httpx.Response(400, json={"message": "exceeds the plan maximum"}))
     async with httpx.AsyncClient(transport=handler) as client:
@@ -1752,6 +1820,7 @@ async def test_refused_settings_reach_the_administrator(tools, transport):
             await lathe._create_sandbox(tools.valves, USER["email"], client)
 
 
+@pytest.mark.story("never-touch-what-it-does-not-own")
 async def test_deletion_in_progress_never_creates_replacement(lifecycle, clock):
     calls, ensure = lifecycle
     with pytest.raises(RuntimeError, match="Retry after deletion completes"):
@@ -1764,6 +1833,7 @@ async def test_deletion_in_progress_never_creates_replacement(lifecycle, clock):
     ("stopped", "running processes were lost", START),
     ("paused", "processes and interpreter state were kept", RESUME),
 ])
+@pytest.mark.story("return-after-absence")
 async def test_lifecycle_ready_and_restartable_states(lifecycle, clock, status, warning, action):
     calls, ensure = lifecycle
     sandbox_id, message = await ensure(record(status), *([record()] if action else []))
@@ -1777,6 +1847,7 @@ async def test_lifecycle_ready_and_restartable_states(lifecycle, clock, status, 
 @pytest.mark.parametrize("initial,terminal,action", [
     ("stopping", "stopped", START), ("pausing", "paused", RESUME),
 ])
+@pytest.mark.story("return-after-absence")
 async def test_lifecycle_transition_restarts_once_after_terminal_state(lifecycle, clock, initial, terminal, action):
     # Daytona's read model may briefly remain at the terminal state after the
     # request. That must not cause duplicate requests.
@@ -1787,12 +1858,14 @@ async def test_lifecycle_transition_restarts_once_after_terminal_state(lifecycle
     assert clock() > 0
 
 
+@pytest.mark.story("many-workers-one-truth", "return-after-absence")
 async def test_lifecycle_resume_lost_to_another_worker_is_not_an_error(lifecycle, clock):
     _, ensure = lifecycle
     assert (await ensure(record("paused"), record("assigned"), record(), action=409))[0] == "sb"
 
 
 @pytest.mark.parametrize("status", ["queued", "pending", "assigned", "booting"])
+@pytest.mark.story("return-after-absence")
 async def test_lifecycle_in_flight_states_wait_without_starting(lifecycle, clock, status):
     calls, ensure = lifecycle
     assert await ensure(record(status), record()) == ("sb", None)
@@ -1804,6 +1877,7 @@ async def test_lifecycle_in_flight_states_wait_without_starting(lifecycle, clock
     ("lost", {}, "Sandbox is lost"),
     ("new_daytona_state", {}, "unsupported Daytona status"),
 ])
+@pytest.mark.story("upstream-failure-legible")
 async def test_lifecycle_terminal_failures_are_immediate(lifecycle, clock, status, details, message):
     _, ensure = lifecycle
     with pytest.raises(RuntimeError, match=message):
@@ -1811,6 +1885,7 @@ async def test_lifecycle_terminal_failures_are_immediate(lifecycle, clock, statu
     assert clock() == 0
 
 
+@pytest.mark.story("upstream-failure-legible")
 async def test_stuck_boot_is_bounded_and_reports_daytona_reason(lifecycle, clock):
     _, ensure = lifecycle
     with pytest.raises(RuntimeError, match="Timed out.*booting.*could not start"):
@@ -1819,6 +1894,7 @@ async def test_stuck_boot_is_bounded_and_reports_daytona_reason(lifecycle, clock
 
 
 @pytest.mark.parametrize("paginated", [False, True])
+@pytest.mark.story("one-sandbox-per-user")
 async def test_duplicate_sandbox_association_refuses_use_and_destroy(tools, http, paginated):
     calls = []
 
@@ -1843,6 +1919,7 @@ async def test_duplicate_sandbox_association_refuses_use_and_destroy(tools, http
     assert {method for method, _ in calls} == {"GET"}
 
 
+@pytest.mark.story("upstream-failure-legible")
 async def test_resume_that_stops_fails_without_polling_until_timeout(lifecycle, clock):
     _, ensure = lifecycle
     with pytest.raises(RuntimeError, match="Sandbox stopped after"):
@@ -1851,6 +1928,7 @@ async def test_resume_that_stops_fails_without_polling_until_timeout(lifecycle, 
 
 
 @pytest.mark.parametrize("late", [False, True])
+@pytest.mark.story("failure-never-looks-like-success")
 async def test_truncated_tool_output_fails_closed(tools, transport, late):
     def handler(request):
         if request.method == "POST":
@@ -1866,6 +1944,7 @@ async def test_truncated_tool_output_fails_closed(tools, transport, late):
 
 
 @pytest.mark.parametrize("auto_create", [True, False])
+@pytest.mark.story("destroy-confirmed-and-complete")
 async def test_destroy_requires_consent_and_authoritative_completion(tools, http, clock, auto_create):
     tools.valves.auto_create_sandbox = auto_create
     calls = []
@@ -1889,6 +1968,7 @@ async def test_destroy_requires_consent_and_authoritative_completion(tools, http
 
 
 @pytest.mark.parametrize("guidance", ["", "Delete it at https://api.bayleaf.dev/dashboard."])
+@pytest.mark.story("deletion-elsewhere", "stale-schema-tolerated")
 async def test_disabled_destroy_refuses_direct_calls_and_updates_overview(tools, guidance):
     tools.valves.auto_create_sandbox = False
     tools.valves.allow_sandbox_destroy = False
@@ -1906,6 +1986,7 @@ async def test_disabled_destroy_refuses_direct_calls_and_updates_overview(tools,
         assert guidance in result
 
 
+@pytest.mark.story("deletion-elsewhere")
 async def test_destroy_refuses_when_disabled_during_confirmation(tools):
     async def confirm(_event):
         tools.valves = tools.valves.model_copy(update={"allow_sandbox_destroy": False})
@@ -1923,6 +2004,7 @@ async def test_destroy_refuses_when_disabled_during_confirmation(tools):
     ("stop", "paused", [("resume", "assigned", "running"), ("stop", "stopping", "stopped")]),
     ("stop", "stopped", []),
 ])
+@pytest.mark.story("pause-and-stop-on-demand")
 async def test_sandbox_standby_uses_only_control_plane(tools, http, clock, tool, status, steps):
     tools.valves.auto_create_sandbox = False
     tools.valves.allow_sandbox_destroy = False
@@ -1960,6 +2042,7 @@ async def test_sandbox_standby_uses_only_control_plane(tools, http, clock, tool,
     assert next(pending, None) is None
 
 
+@pytest.mark.story("pause-and-stop-on-demand")
 async def test_stop_requires_confirmation_and_keeps_sandbox_when_cancelled(tools, http):
     assert "cannot confirm" in await tools.stop(__user__=USER)
 
@@ -1978,6 +2061,7 @@ async def test_stop_requires_confirmation_and_keeps_sandbox_when_cancelled(tools
 
 
 @pytest.mark.parametrize("tool", ["pause", "stop"])
+@pytest.mark.story("provisioning-elsewhere", "pause-and-stop-on-demand")
 async def test_standby_does_not_create_missing_sandbox(tools, http, tool):
     def handler(request):
         assert (request.method, request.url.path) == SEARCH
@@ -1990,6 +2074,7 @@ async def test_standby_does_not_create_missing_sandbox(tools, http, tool):
     confirm.assert_not_called()
 
 
+@pytest.mark.story("never-touch-what-it-does-not-own")
 async def test_stop_does_not_touch_reassociated_sandbox(tools, http):
     original = {**record(), "persistent": True}
     responses = iter([
@@ -2006,6 +2091,7 @@ async def test_stop_does_not_touch_reassociated_sandbox(tools, http):
     assert "no longer associated" in result
 
 
+@pytest.mark.story("pause-and-stop-on-demand")
 async def test_stop_joins_concurrent_resume(tools, http, clock):
     paused = record("paused", persistent=True)
     responses = iter([
@@ -2030,6 +2116,7 @@ async def test_stop_joins_concurrent_resume(tools, http, clock):
     assert next(responses, None) is None
 
 
+@pytest.mark.story("reads-and-searches-bounded")
 async def test_execute_follows_log_pages_and_separates_channels(tools, transport):
     def handler(request):
         if request.method == "POST":
@@ -2043,6 +2130,7 @@ async def test_execute_follows_log_pages_and_separates_channels(tools, transport
         assert await lathe._execute(tools.valves, "sb", client, ["true"]) == (0, "one two", "warning")
 
 
+@pytest.mark.story("failure-never-looks-like-success")
 async def test_killed_script_is_a_failure_not_empty_success(tools, transport):
     handler = transport(lambda r: httpx.Response(201, json={
         "id": "p1", "state": "terminal", "signal": "SIGKILL", "reason": "timed_out", "logs": {"frames": [], "eof": True}}))
@@ -2055,6 +2143,7 @@ async def test_killed_script_is_a_failure_not_empty_success(tools, transport):
     (PNG, "png"), (b"\xff\xd8\xff\xe0", "jpeg"), (b"GIF89a", "gif"),
     (b"RIFF0000WEBP", "webp"), (b"<svg/>", None), (b"\x89PNG", None),
 ])
+@pytest.mark.story("agent-sees-the-image")
 async def test_view_content_detection(tools, transport, payload, mime):
     def handler(request):
         assert (request.method, request.url.path) == ("GET", "/sb/files/download")
@@ -2068,6 +2157,7 @@ async def test_view_content_detection(tools, transport, payload, mime):
         assert result.startswith("Error:")
 
 
+@pytest.mark.story("person-sees-without-agent")
 async def test_show_delivers_only_to_ui(tools, sandbox, http):
     payloads = {"/chart.png": PNG, "/photo.webp": b"RIFF0000WEBP"}
     def handler(request):
@@ -2089,6 +2179,7 @@ async def test_show_delivers_only_to_ui(tools, sandbox, http):
 
 
 @pytest.mark.parametrize("paths", ["/image", [1], None, [True]])
+@pytest.mark.story("misuse-refused-with-the-fix")
 async def test_show_rejects_invalid_types_before_io(tools, monkeypatch, paths):
     context = AsyncMock(side_effect=AssertionError("invalid show reached I/O"))
     monkeypatch.setattr(lathe, "_tool_context", context)
@@ -2112,6 +2203,7 @@ class _Tags(HTMLParser):
     # Attempted breakout of the srcdoc attribute into the OWUI-origin frame.
     '<html><body>\'"></iframe><script>secretData=parent.localStorage</script>&quot;</body></html>',
 ])
+@pytest.mark.story("shown-report-has-no-way-out")
 async def test_show_html_runs_isolated_outside_model_result(tools, sandbox, http, html):
     def handler(request):
         assert (request.method, request.url.path) == ("GET", "/sb/files/download")
@@ -2141,6 +2233,7 @@ async def test_show_html_runs_isolated_outside_model_result(tools, sandbox, http
     (b"\xff", 200), (b"https://unexpected.test", 200), (b"", 200),
     (b"<!doctype html>" + b" " * (8 * 1024 * 1024), 200), (b"missing", 404),
 ])
+@pytest.mark.story("person-sees-without-agent")
 async def test_show_bad_html_does_not_publish_prepared_images(tools, transport, payload, status):
     def handler(request):
         if request.url.params["path"] == "/image":
@@ -2153,11 +2246,13 @@ async def test_show_bad_html_does_not_publish_prepared_images(tools, transport, 
     emit.assert_not_called()
 
 
+@pytest.mark.story("person-sees-without-agent")
 async def test_show_requires_delivery_channel(tools):
     assert "event emitter" in await tools.show(["/image"])
 
 
 @pytest.mark.parametrize("paths", [[], ["/image"] * 5, ["/image", "relative"], ["/image", "/bad"]])
+@pytest.mark.story("person-sees-without-agent")
 async def test_show_batch_failure_does_not_publish(tools, transport, paths):
     events = AsyncMock()
     def handler(request):
@@ -2172,6 +2267,7 @@ async def test_show_batch_failure_does_not_publish(tools, transport, paths):
     events.assert_not_called()
 
 
+@pytest.mark.story("agent-sees-the-image", "agent-orients-once")
 async def test_image_return_defers_notices_until_text_call(tools, sandbox, http):
     def handler(request):
         if request.url.path == "/sb/files/download":
@@ -2191,6 +2287,7 @@ async def test_image_return_defers_notices_until_text_call(tools, sandbox, http)
     {"architecture": {"input_modalities": ["text"]}, "info": {"meta": {"capabilities": {"vision": True}}}},
     {"info": {"meta": {"capabilities": {"vision": False}}}},
 ])
+@pytest.mark.story("agent-sees-the-image")
 async def test_text_model_view_refused_before_io(tools, monkeypatch, model):
     context = AsyncMock(side_effect=AssertionError("vision gate reached I/O"))
     monkeypatch.setattr(lathe, "_tool_context", context)
@@ -2228,6 +2325,7 @@ async def test_text_model_view_refused_before_io(tools, monkeypatch, model):
     ("poke", "accessibility.set_value", {"id": "node", "value": "abc"}, "POST", "a11y/node/value",
      {"id": "node", "value": "abc"}),
 ])
+@pytest.mark.story("looking-never-acts")
 async def test_computer_dispatch(tools, sandbox, http, tool, command, args, method, path, payload):
     calls = []
     def handler(request):
@@ -2287,6 +2385,7 @@ def fake_desktop(running, *, page_result=None, polls_down=0):
     ("keyboard.type", {"text": "hello"}),
     ("page.open", {"url": "https://example.org/"}),
 ])
+@pytest.mark.story("looking-never-acts")
 async def test_poke_starts_down_desktop_before_acting(tools, sandbox, http, clock, command, args):
     desktop = fake_desktop(False, polls_down=1, page_result={"ok": True, "text": "Opened."})
     http(desktop["handler"])
@@ -2306,6 +2405,7 @@ async def test_poke_starts_down_desktop_before_acting(tools, sandbox, http, cloc
     ("mouse.click", {"x": 1, "y": 2}),
     ("page.eval", {"js": "1 + 1"}),
 ])
+@pytest.mark.story("looking-never-acts")
 async def test_poke_reuses_running_desktop_without_start(tools, sandbox, http, command, args):
     desktop = fake_desktop(True, page_result={"ok": True, "text": "Result: 2"})
     http(desktop["handler"])
@@ -2319,6 +2419,7 @@ async def test_poke_reuses_running_desktop_without_start(tools, sandbox, http, c
     ("accessibility.tree", {}), ("page.list", {}), ("page.text", {"selector": "main"}),
     ("page.wait", {"gone": "Just a moment", "timeout": 30}),
 ])
+@pytest.mark.story("looking-never-acts")
 async def test_peek_never_starts_or_touches_a_down_display(tools, sandbox, http, command, args):
     desktop = fake_desktop(False, page_result={"ok": True, "text": "No shared browser is running."})
     http(desktop["handler"])
@@ -2337,6 +2438,7 @@ async def test_peek_never_starts_or_touches_a_down_display(tools, sandbox, http,
 @pytest.mark.parametrize("tool,command", [
     (tool, command) for tool, registry in (("peek", lathe._PEEK_COMMANDS), ("poke", lathe._POKE_COMMANDS))
     for command in registry])
+@pytest.mark.story("misuse-refused-with-the-fix")
 async def test_argument_errors_teach_the_command_signature(tools, monkeypatch, tool, command):
     monkeypatch.setattr(lathe, "_ensure_sandbox", AsyncMock(side_effect=AssertionError("reached I/O")))
     result = await getattr(tools, tool)(command, {"seconds": 5}, __user__=USER)
@@ -2355,6 +2457,7 @@ async def test_argument_errors_teach_the_command_signature(tools, monkeypatch, t
     ("page.save", {"path": "/tmp/p.pdf", "url": "https://example.org/p.pdf", "format": "pdf"},
      ["at most one of url, format"]),
 ])
+@pytest.mark.story("misuse-refused-with-the-fix")
 async def test_argument_errors_report_every_field(tools, monkeypatch, command, args, expected):
     monkeypatch.setattr(lathe, "_ensure_sandbox", AsyncMock(side_effect=AssertionError("reached I/O")))
     tool = "peek" if command in lathe._PEEK_COMMANDS else "poke"
@@ -2364,6 +2467,7 @@ async def test_argument_errors_report_every_field(tools, monkeypatch, command, a
         assert text in result
 
 
+@pytest.mark.story("decision-time-schema-sufficient")
 def test_decision_time_descriptions_carry_browser_signatures():
     for method, registry in (("peek", lathe._PEEK_COMMANDS), ("poke", lathe._POKE_COMMANDS)):
         doc = inspect.getdoc(getattr(lathe.Tools, method))
@@ -2416,6 +2520,7 @@ def page_script():
     ("application/pdf", "paper", "pdf", b"%PDF-1.7 served bytes", None),
     ("application/pdf", "paper.html", "html", None, "has no html form"),
 ])
+@pytest.mark.story("web-results-saved-whole")
 def test_page_save_mode_selection(page_script, tmp_path, content_type, name, fmt, written, error):
     session = FakeCDPSession(content_type)
     args = {"path": str(tmp_path / name), **({"format": fmt} if fmt else {})}
@@ -2464,6 +2569,7 @@ CLOUDFLARE = ("Just a moment...", "example.org\nPerforming security verification
     ([("Paper", "Abstract", [])], "gone", "just a moment", "Already absent at the first check"),
     ([CLOUDFLARE, CLOUDFLARE, ("Paper", "Abstract", [])], "gone", "just a moment", "Condition met (gone)"),
 ])
+@pytest.mark.story("failure-never-looks-like-success")
 def test_page_wait_matches_title_and_reports_absent_text(page_script, monkeypatch, pages, kind, want, expected):
     now = [0.0]
     monkeypatch.setitem(page_script, "time", SimpleNamespace(
@@ -2481,6 +2587,7 @@ def test_page_wait_matches_title_and_reports_absent_text(page_script, monkeypatc
     (("Sign in", "Please wait", ["https://challenges.cloudflare.com/cdn-cgi/challenge-platform/x"]), True),
     (("Paper", "Abstract", ["https://www.youtube.com/embed/x"]), False),
 ])
+@pytest.mark.story("login-without-password-in-chat")
 def test_challenge_notice_detects_cloudflare_and_carries_handoff(page_script, page, challenge):
     note = page_script["challenge_note"](NodeDOMSession(page))
     assert bool(note) is challenge
@@ -2550,6 +2657,7 @@ globalThis.document = {
         {"innerText": "Hi offline"}, {"tag": "span", "innerText": "Hi", "parent": 2, "clickable": False},
     ]),
 ])
+@pytest.mark.story("input-refuses-ambiguity")
 def test_page_click_refuses_ambiguity_before_scroll_or_input(page_script, args, elements):
     session = NodeClickSession(elements)
     with pytest.raises(page_script["Fail"], match="ambiguous click: 2.*no input sent.*unique CSS selector") as error:
@@ -2583,6 +2691,7 @@ def test_page_click_refuses_ambiguity_before_scroll_or_input(page_script, args, 
         {"tag": "span", "innerText": "Hi", "parent": 2, "clickable": False},
     ], 2),
 ])
+@pytest.mark.story("input-refuses-ambiguity")
 def test_page_click_uses_one_unambiguous_target(page_script, args, elements, index):
     session = NodeClickSession(elements)
     result = page_script["page_click"](session, {}, args)
@@ -2593,6 +2702,7 @@ def test_page_click_uses_one_unambiguous_target(page_script, args, elements, ind
 
 @needs_node
 @pytest.mark.parametrize("covered", [True, "outside", "ancestor"])
+@pytest.mark.story("input-refuses-ambiguity")
 def test_page_click_refuses_covered_target_before_input(page_script, covered):
     session = NodeClickSession([{"innerText": "Save"}], covered=covered)
     with pytest.raises(page_script["Fail"], match="target centre is covered.*no input sent"):
@@ -2601,6 +2711,7 @@ def test_page_click_refuses_covered_target_before_input(page_script, covered):
 
 
 @needs_node
+@pytest.mark.story("input-refuses-ambiguity")
 def test_page_click_refuses_nested_control_at_target_centre(page_script):
     session = NodeClickSession([
         {"tag": "div", "innerText": "Hi Delete"},
@@ -2652,6 +2763,7 @@ class NodeFieldSession:
     ({"tagName": "BUTTON", "type": "submit"}, "is not a text field"),
     ({"tagName": "INPUT", "type": "checkbox"}, "type checkbox"),
 ])
+@pytest.mark.story("input-refuses-ambiguity")
 def test_page_type_rejects_non_editable_targets_before_input(page_script, element, error):
     # Every element here accepts focus: focus alone must not count as editable.
     session = NodeFieldSession(element)
@@ -2667,6 +2779,7 @@ def test_page_type_rejects_non_editable_targets_before_input(page_script, elemen
 
 
 @needs_node
+@pytest.mark.story("input-refuses-ambiguity")
 def test_page_type_reports_altered_field_and_withholds_enter(page_script):
     # An input mask keeps three characters: the result must not claim success.
     session = NodeFieldSession({"tagName": "INPUT", "type": "text", "value": ""}, accepts=lambda t: t[:3])
@@ -2706,6 +2819,7 @@ class NodeFetchSession:
     (None, None, False),        # endless body: must stop reading at the limit
     (1000, 5000, False),        # declared too large: refused before reading
 ])
+@pytest.mark.story("web-results-saved-whole")
 def test_page_save_fetch_streams_and_stops_at_limit(page_script, monkeypatch, total, length_header, saved):
     monkeypatch.setitem(page_script, "SAVE_LIMIT", 2048)
     session = NodeFetchSession(total, length_header)
@@ -2724,12 +2838,14 @@ def test_page_save_fetch_streams_and_stops_at_limit(page_script, monkeypatch, to
     ("peek", "page.open", "poke"), ("peek", "page.click", "poke"), ("peek", "mouse.click", "poke"),
     ("poke", "page.text", "peek"), ("poke", "page.list", "peek"), ("poke", "screenshot", "peek"),
 ])
+@pytest.mark.story("misuse-refused-with-the-fix", "stale-schema-tolerated")
 async def test_wrong_tool_errors_name_the_right_call(tools, monkeypatch, tool, command, right):
     monkeypatch.setattr(lathe, "_ensure_sandbox", AsyncMock(side_effect=AssertionError("reached I/O")))
     result = await getattr(tools, tool)(command, {}, __user__=USER)
     assert result.startswith("Error:") and f'{right}(command="{command}"' in result
 
 
+@pytest.mark.story("upstream-failure-legible")
 async def test_page_poke_survives_dead_computer_use_service(tools, sandbox, http):
     # Chromium does not depend on Daytona's crashed plugin; desktop input does.
     log = []
@@ -2746,6 +2862,7 @@ async def test_page_poke_survives_dead_computer_use_service(tools, sandbox, http
     assert result.startswith("Error:") and "/sb/computeruse/mouse/click" not in log
 
 
+@pytest.mark.story("login-without-password-in-chat", "person-sees-the-desktop")
 async def test_live_view_offer_follows_first_page_poke_once_per_chat(tools, monkeypatch, http):
     # Real per-chat initialization owns the state the offer is recorded in.
     monkeypatch.setattr(lathe, "_ensure_sandbox", AsyncMock(return_value=("sb", None)))
@@ -2761,12 +2878,14 @@ async def test_live_view_offer_follows_first_page_poke_once_per_chat(tools, monk
     assert first.index("Opened.") < first.index(offer)
 
 
+@pytest.mark.story("told-what-was-lost")
 async def test_stop_warns_about_input_after_restart(tools, sandbox, http):
     http(fake_desktop(True)["handler"])
     result = await tools.poke("stop", __user__=USER)
     assert "crashes" in result and "sandbox restarts" in result
 
 
+@pytest.mark.story("looking-never-acts")
 async def test_status_reports_running_processes(tools, sandbox, http):
     http(fake_desktop(True)["handler"])
     result = await tools.peek("status", __user__=USER)
@@ -2780,6 +2899,7 @@ async def test_status_reports_running_processes(tools, sandbox, http):
     ("accessibility.set_value", {"id": "n", "value": "hunter"}, "bad value hunter", None),
     ("mouse.click", {"x": 1, "y": 2}, "x" * 2000, "x" * 300 + "..."),
 ])
+@pytest.mark.story("upstream-failure-legible", "credentials-stay-server-side")
 async def test_computer_errors_pass_provider_message_bounded_and_redacted(tools, sandbox, http, command, args, message, shown):
     calls = []
     def handler(request):
@@ -2798,6 +2918,7 @@ async def test_computer_errors_pass_provider_message_bounded_and_redacted(tools,
     assert len(calls) == 1
 
 
+@pytest.mark.story("credentials-stay-server-side")
 async def test_browser_script_errors_are_redacted(tools, sandbox, http):
     desktop = fake_desktop(True, page_result={
         "ok": False, "text": "JavaScript error: ReferenceError: secretFunctionName is not defined"})
@@ -2812,6 +2933,7 @@ async def test_browser_script_errors_are_redacted(tools, sandbox, http):
      "ambiguous click; no input sent. Use a unique CSS selector."),
     ("a", "target centre is covered or outside the viewport; no input sent.", "target is covered; no input sent."),
 ])
+@pytest.mark.story("input-refuses-ambiguity")
 async def test_click_refusal_steering_survives_short_text_redaction(tools, sandbox, http, text, message, expected):
     desktop = fake_desktop(True, page_result={"ok": False, "text": message})
     http(desktop["handler"])
@@ -2866,6 +2988,7 @@ async def test_click_refusal_steering_survives_short_text_redaction(tools, sandb
     ("poke", "process.restart", {"process": "../../execute"}),
     ("peek", 12, {}), ("poke", "start", []),
 ])
+@pytest.mark.story("misuse-refused-with-the-fix")
 async def test_computer_rejects_misuse_before_io(tools, monkeypatch, tool, command, args):
     ensure = AsyncMock(side_effect=AssertionError("invalid command reached provisioning"))
     monkeypatch.setattr(lathe, "_ensure_sandbox", ensure)
@@ -2876,6 +2999,7 @@ async def test_computer_rejects_misuse_before_io(tools, monkeypatch, tool, comma
 
 @pytest.mark.parametrize("encoding", ["raw", "json", "pascal"])
 @pytest.mark.parametrize("compressed,region", [(False, False), (False, True), (True, False), (True, True)])
+@pytest.mark.story("agent-sees-the-image")
 async def test_computer_screenshot_byte_exact(tools, sandbox, http, encoding, compressed, region):
     args = {"showCursor": True}
     if compressed:
@@ -2906,6 +3030,7 @@ async def test_computer_screenshot_byte_exact(tools, sandbox, http, encoding, co
     assert "deferred notice" in text
 
 
+@pytest.mark.story("agent-sees-the-image")
 async def test_computer_vision_gate_is_image_only(tools, sandbox, http, monkeypatch):
     context = AsyncMock(side_effect=AssertionError("nonvision image reached I/O"))
     with monkeypatch.context() as m:
@@ -2920,6 +3045,7 @@ async def test_computer_vision_gate_is_image_only(tools, sandbox, http, monkeypa
 
 
 @pytest.mark.parametrize("failure", ["http", "timeout", "redirect", "bad-image", "oversize", "bad-json"])
+@pytest.mark.story("upstream-failure-legible")
 async def test_computer_failures_are_bounded_redacted_and_not_retried(tools, sandbox, http, failure):
     calls = []
     def handler(request):
@@ -2946,6 +3072,7 @@ async def test_computer_failures_are_bounded_redacted_and_not_retried(tools, san
 
 
 @pytest.mark.parametrize("access,wrapped", [("private", True), ("public", True), ("public", False)])
+@pytest.mark.story("person-sees-the-desktop")
 async def test_vnc_preview_uses_existing_policy_and_landing_path(tools, sandbox, http, access, wrapped):
     tools.valves.preview_wrapper_url = "https://wrapper.test/register" if wrapped else ""
     tools.valves.preview_wrapper_key = "wrapper-secret" if wrapped else ""
@@ -2973,6 +3100,7 @@ async def test_vnc_preview_uses_existing_policy_and_landing_path(tools, sandbox,
     assert len(calls) == (4 if wrapped else 3)
 
 
+@pytest.mark.story("person-sees-the-desktop", "private-means-owner-only")
 async def test_vnc_does_not_start_desktop_or_downgrade_private(tools, sandbox, http):
     calls = []
     def handler(request):
@@ -3042,6 +3170,7 @@ def preview(tools, sandbox, http):
 
 @pytest.mark.parametrize("access", ["public", "private"])
 @pytest.mark.parametrize("state,message", [("loopback", "bound to 0.0.0.0"), ("absent", "nothing is listening on port 5000")])
+@pytest.mark.story("dead-service-not-shared")
 async def test_unreachable_service_never_mints_a_preview(tools, sandbox, http, access, state, message):
     tools.valves.preview_wrapper_url, tools.valves.preview_wrapper_key = "https://wrapper.test/register", "key"
     calls = []
@@ -3055,6 +3184,7 @@ async def test_unreachable_service_never_mints_a_preview(tools, sandbox, http, a
 
 
 @pytest.mark.parametrize("failure", [httpx.Response(503), httpx.Response(201, json=process("boom", 1))])
+@pytest.mark.story("dead-service-not-shared")
 async def test_broken_listener_check_does_not_block_exposure(tools, sandbox, http, failure):
     def handler(request):
         if request.url.host == "api.test":
@@ -3078,6 +3208,7 @@ HEADER = "  sl  local_address rem_address   st\n"
     ("", "0: 0000000000000000FFFF00000100007F:1F40 0:0 0A", "loopback"),
     ("", "0: 0000000000000000FFFF00000200FF0A:1F40 0:0 0A", "reachable"),
 ])
+@pytest.mark.story("dead-service-not-shared")
 def test_listener_classification(tmp_path, tcp, tcp6, expected):
     (tmp_path / "tcp").write_text(HEADER + tcp + "\n" if tcp else HEADER)
     if tcp6 is not None:
@@ -3087,6 +3218,7 @@ def test_listener_classification(tmp_path, tcp, tcp6, expected):
 
 
 @pytest.mark.parametrize("target", ["http:1024", "http:5000", "http:65535"])
+@pytest.mark.story("credentials-stay-server-side", "wrapper-plugs-in", "users-cannot-reach-each-other")
 async def test_preview_uses_trusted_identity_and_hides_credentials(preview, target):
     result, calls, events = await preview.invoke(target=target)
     assert preview.protected in result and "Owner-authenticated" in result
@@ -3100,6 +3232,7 @@ async def test_preview_uses_trusted_identity_and_hides_credentials(preview, targ
 
 
 @pytest.mark.parametrize("target", ["dufs", "ttyd", "code-server", "site:/absolute", "http:1023", "http:65536", "http:no"])
+@pytest.mark.story("misuse-refused-with-the-fix", "public-is-explicit")
 async def test_removed_or_invalid_expose_targets_fail_before_io(tools, monkeypatch, target):
     context = AsyncMock(side_effect=AssertionError("invalid target reached I/O"))
     monkeypatch.setattr(lathe, "_tool_context", context)
@@ -3107,6 +3240,7 @@ async def test_removed_or_invalid_expose_targets_fail_before_io(tools, monkeypat
     context.assert_not_called()
 
 
+@pytest.mark.story("wrapper-plugs-in")
 async def test_preview_tag_is_optional_untrusted_wrapper_hint(preview):
     result, calls, _ = await preview.invoke(tag="vscode")
     assert preview.protected in result
@@ -3117,6 +3251,7 @@ async def test_preview_tag_is_optional_untrusted_wrapper_hint(preview):
     assert result.startswith("Error: tag") and not calls
 
 
+@pytest.mark.story("public-is-explicit")
 async def test_public_preview_accepts_public_wrapper_result(preview):
     result, calls, events = await preview.invoke(access="public")
     assert preview.protected in result and "Public wrapped preview" in result
@@ -3128,6 +3263,7 @@ async def test_public_preview_accepts_public_wrapper_result(preview):
 
 @pytest.mark.parametrize("access", ["public", "private"])
 @pytest.mark.parametrize("target", ["http:5000", "http:8000"])
+@pytest.mark.story("upstream-headers-for-apps")
 async def test_preview_headers_are_registration_scoped_and_not_echoed(preview, access, target):
     headers = {"Authorization": "Basic YXBwOnNlY3JldA==", "X-App-Mode": "demo"}
     result, calls, events = await preview.invoke(
@@ -3149,6 +3285,7 @@ async def test_preview_headers_are_registration_scoped_and_not_echoed(preview, a
     {f"X-{i}": "value" for i in range(16)},
     {"X-A": "x" * 4096, "X-B": "x" * 4090},
 ])
+@pytest.mark.story("upstream-headers-for-apps")
 async def test_upstream_header_bounds_are_inclusive(preview, headers):
     result, calls, _ = await preview.invoke(
         {**preview.good, "upstream_headers_applied": True}, access="public", upstream_headers=headers,
@@ -3160,6 +3297,7 @@ async def test_upstream_header_bounds_are_inclusive(preview, headers):
 
 @pytest.mark.parametrize("access", ["public", "private"])
 @pytest.mark.parametrize("failure", ["missing", "false", "string", "integer", "timeout", "malformed", "refused"])
+@pytest.mark.story("private-means-owner-only", "upstream-headers-for-apps")
 async def test_header_requests_cannot_silently_downgrade(preview, access, failure):
     payload = dict(preview.good)
     if failure in ("false", "string", "integer"):
@@ -3178,6 +3316,7 @@ async def test_header_requests_cannot_silently_downgrade(preview, access, failur
 
 
 @pytest.mark.parametrize("access", ["public", "private"])
+@pytest.mark.story("upstream-headers-for-apps")
 async def test_header_requests_require_wrapper_before_signing(preview, tools, access):
     tools.valves.preview_wrapper_key = ""
     result, calls, events = await preview.invoke(
@@ -3188,6 +3327,7 @@ async def test_header_requests_require_wrapper_before_signing(preview, tools, ac
 
 
 @pytest.mark.parametrize("headers", [{"Authorization": "Bearer credential-canary"}, {"X-Empty": ""}])
+@pytest.mark.story("public-is-explicit", "upstream-headers-for-apps")
 async def test_public_injection_requires_acknowledgement_before_io(module, monkeypatch, headers):
     context = AsyncMock(side_effect=AssertionError("unacknowledged public injection reached I/O"))
     monkeypatch.setattr(module, "_tool_context", context)
@@ -3203,6 +3343,7 @@ async def test_public_injection_requires_acknowledgement_before_io(module, monke
     ("public", {}, False),
     ("public", {"Authorization": "Bearer app"}, True),
 ])
+@pytest.mark.story("upstream-headers-for-apps")
 async def test_acknowledgement_needed_only_for_public_injection(module, monkeypatch, access, headers, acknowledged):
     context = AsyncMock(return_value="accepted")
     monkeypatch.setattr(module, "_tool_context", context)
@@ -3224,6 +3365,7 @@ async def test_acknowledgement_needed_only_for_public_injection(module, monkeypa
     {"X-A": "x" * 4096, "X-B": "x" * 4096},
     {"Authorization": "credential-canary", "authorization": "other"},
 ])
+@pytest.mark.story("upstream-headers-for-apps")
 async def test_invalid_upstream_headers_rejected_before_io(module, monkeypatch, headers):
     context = AsyncMock(side_effect=AssertionError("invalid header input reached I/O"))
     monkeypatch.setattr(module, "_tool_context", context)
@@ -3237,6 +3379,7 @@ async def test_invalid_upstream_headers_rejected_before_io(module, monkeypatch, 
     ("timeout", 200), ("malformed", 200),
     ({"expires_at": "2099-01-01T00:00:00Z"}, 200), ({"error": "refused"}, 409),
 ])
+@pytest.mark.story("public-is-explicit")
 async def test_public_preview_falls_back_to_direct_url(preview, failure, status):
     payload = failure
     result, calls, _ = await preview.invoke(payload, status, access="public")
@@ -3246,6 +3389,7 @@ async def test_public_preview_falls_back_to_direct_url(preview, failure, status)
 
 
 @pytest.mark.parametrize("failure", ["upstream", "missing-url", "http", "leak", "expired", "naive", "500", "302", "malformed", "timeout"])
+@pytest.mark.story("credentials-stay-server-side", "private-means-owner-only")
 async def test_preview_failures_are_closed_and_redacted(preview, failure):
     changes = {
         "upstream": {"url": preview.upstream}, "missing-url": {"url": None},
@@ -3262,6 +3406,7 @@ async def test_preview_failures_are_closed_and_redacted(preview, failure):
     assert len([r for r in calls if r.url.host == "wrapper.test"]) == 1
 
 
+@pytest.mark.story("wrapper-or-direct-chosen")
 async def test_preview_configuration_and_direct_mode(preview, tools):
     result, calls, _ = await preview.invoke(access="secret")
     assert result.startswith("Error:") and not calls
@@ -3281,6 +3426,7 @@ async def test_preview_configuration_and_direct_mode(preview, tools):
 
 
 @pytest.mark.parametrize("failure", [503, "transport", "json", "shape"])
+@pytest.mark.story("uncertain-run-never-replayed")
 async def test_interpret_ambiguous_response_never_replays(tools, sandbox, http, failure):
     calls = []
     def handler(request):
@@ -3303,6 +3449,7 @@ async def test_interpret_ambiguous_response_never_replays(tools, sandbox, http, 
     ({"code": "x = 1"}, "", "conversation ID"),
     ({"code": "#" + "x" * 100000}, "chat", "command budget"),
 ])
+@pytest.mark.story("misuse-refused-with-the-fix")
 async def test_interpret_rejects_invalid_submissions_without_rpc(tools, sandbox, http, kwargs, chat, detail):
     http(lambda request: pytest.fail("invalid submission must not issue interpreter RPC"))
     result = await tools.interpret(**kwargs, __user__=USER, __chat_id__=chat)

@@ -8,7 +8,7 @@ A single-file Open WebUI toolkit that gives any model a coding agent's tool surf
 
 ## What it does to your instance
 
-Lathe registers fourteen tools that models can call in [Native function calling mode](https://docs.openwebui.com/features/extensibility/plugin/tools/). When a user's model calls a tool, Lathe creates or resumes a cloud sandbox VM via the Daytona control plane and toolbox APIs. All sandbox operations go outbound from your OWUI server.
+Lathe registers seventeen tools that models can call in [Native function calling mode](https://docs.openwebui.com/features/extensibility/plugin/tools/). When a user's model calls a tool, Lathe creates or resumes a cloud sandbox VM via the Daytona control plane and toolbox APIs. All sandbox operations go outbound from your OWUI server.
 
 Lathe does not import `open_webui.*`, use OWUI file storage, or change stored model, prompt, user, or instance configuration. Its tool descriptions and results include operational instructions, project context, and background notices that influence the calling model.
 
@@ -398,6 +398,9 @@ uv run python test_integration.py            # needs DAYTONA_API_KEY in .env
 uv run python test_deployment.py [--verbose] # OWUI credentials/model: see .env.example
 ```
 
+Every test cites the needs it protects with `@pytest.mark.story(...)`, naming stories
+in [JOURNEYS.md](JOURNEYS.md); collection fails on a missing or unknown citation.
+
 The tiers cover different boundaries:
 
 - The offline suite checks local behavior without provisioning resources. Use `uv run pytest -k interpreter` for a focused selection; `uv run python test_unit.py` is also supported.
@@ -436,6 +439,9 @@ including dependency requirements. The focused run does not qualify the other to
 | `image/` | Dockerfile and builder for the sandbox image |
 | `handbook/` | Mutable agent reference guides for optional applications |
 | `DESIGN.md` | Human-facing tool story and responsibility boundaries |
+| `JOURNEYS.md` | Story map: administrators', users' and agents' needs, cited by tests |
+| `LANGUAGE.md` | Proposed vocabulary shared with Open WebUI, Daytona and host platforms |
+| `conftest.py` | Enforces that every test cites a JOURNEYS.md story |
 | `preview-wrapper/` | Optional Cloudflare Worker for branded, cookie-isolated preview origins |
 | `test_unit.py` | Offline behavioral contracts (pytest, no sandbox) |
 | `testing_support.py` | Shared public schema contract |

@@ -15,6 +15,7 @@ import demo_local as demo
 
 
 @pytest.mark.parametrize("missing", ["No such object: fixture", "error: no such object: fixture", "Cannot connect to Docker daemon"])
+@pytest.mark.story("tests-leave-nothing")
 def test_demo_preflight_accepts_missing_resources_but_not_daemon_failure(tmp_path, monkeypatch, missing):
     monkeypatch.setattr(sys, "argv", ["demo_local.py", "--artifacts", str(tmp_path / "evidence")])
     monkeypatch.setattr(demo, "ROOT", tmp_path)
@@ -40,6 +41,7 @@ def test_demo_preflight_accepts_missing_resources_but_not_daemon_failure(tmp_pat
 
 
 @pytest.mark.parametrize("fault", [None, "daemon", "removal", "network", "sandbox"])
+@pytest.mark.story("tests-leave-nothing")
 def test_demo_cleanup_attempts_every_resource_and_fails_closed(tmp_path, monkeypatch, fault):
     (tmp_path / "environment.json").write_text(json.dumps({"deployment_label": "lathe-ci-demo-fixture"}))
     seen = []
@@ -65,6 +67,7 @@ def test_demo_cleanup_attempts_every_resource_and_fails_closed(tmp_path, monkeyp
     assert (tmp_path / f"{demo.WORKER}.log").read_text() == "original startup evidence"
 
 
+@pytest.mark.story("tests-leave-nothing")
 def test_repeated_cleanup_preserves_first_failure_and_latest_result(tmp_path, monkeypatch):
     (tmp_path / "environment.json").write_text(json.dumps({"deployment_label": "lathe-ci-demo-fixture"}))
     failure = [True]
@@ -84,6 +87,7 @@ def test_repeated_cleanup_preserves_first_failure_and_latest_result(tmp_path, mo
 
 
 @pytest.mark.parametrize("fault", [None, "capture", "cleanup", "model", "models", "requests", "evidence", "files", "egress"])
+@pytest.mark.story("qualification-needs-independent-evidence")
 def test_publication_qualification_requires_independent_evidence(tmp_path, monkeypatch, fault):
     monkeypatch.setattr(demo, "ROOT", tmp_path)
     out = tmp_path / "demo-video/out"
@@ -129,6 +133,7 @@ def test_publication_qualification_requires_independent_evidence(tmp_path, monke
         assert result["serving_models"] == ["z-ai/glm-5.3-flash"]
 
 
+@pytest.mark.story("live-runs-isolated", "evidence-sanitized")
 def test_capture_environment_does_not_inherit_hosted_targets_or_server_keys(monkeypatch):
     for key in ("DEMO_OWUI_URL", "DEMO_PASSKEY", "DEMO_LOCAL_TOKEN", "OWUI_URL", "OWUI_TOKEN",
                 "DAYTONA_API_KEY", "OPENROUTER_API_KEY", "LATHE_PREVIEW_WRAPPER_KEY", "LATHE_DEMO_IDP_SECRET"):
@@ -145,6 +150,7 @@ def test_capture_environment_does_not_inherit_hosted_targets_or_server_keys(monk
 
 @pytest.mark.parametrize("fault", [None, "verifier", "redirect", "secret", "expired"])
 @pytest.mark.parametrize("method", ["GET", "POST"])
+@pytest.mark.story("demo-uses-real-private-auth")
 async def test_identity_code_exchange_and_verified_user(fault, method):
     verifier = "fixture-verifier"
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
@@ -191,6 +197,7 @@ async def test_identity_code_exchange_and_verified_user(fault, method):
     f"https://private.{demo.ZONE}:443/_lathe/auth/callback",
     f"https://user@private.{demo.ZONE}/_lathe/auth/callback"])
 @pytest.mark.parametrize("method", ["GET", "POST"])
+@pytest.mark.story("demo-uses-real-private-auth")
 async def test_identity_rejects_unbound_callbacks(callback, method):
     async with TestServer(demo.demo_identity_app("secret")) as server, ClientSession() as client:
         response = await client.request(method, server.make_url("/demo-idp/authorize"), params={
@@ -201,6 +208,7 @@ async def test_identity_rejects_unbound_callbacks(callback, method):
 
 
 @pytest.mark.parametrize("port", [443, 18443])
+@pytest.mark.story("demo-uses-real-private-auth")
 def test_infrastructure_uses_real_worker_private_auth_and_loopback_tls(tmp_path, monkeypatch, port):
     monkeypatch.setenv("DEMO_TLS_PORT", str(port))
     calls = []
@@ -256,6 +264,7 @@ def test_infrastructure_uses_real_worker_private_auth_and_loopback_tls(tmp_path,
 
 
 @pytest.mark.parametrize("stale_cache", [False, True])
+@pytest.mark.story("tests-leave-nothing", "inference-policy-held")
 async def test_setup_preserves_provider_and_lifecycle_policy(stale_cache):
     model = {"id": demo.monitor.workspace_model(), "base_model_id": "provider/model", "name": "Demo",
              "params": {"function_calling": "native", "max_tokens": 4096,
@@ -304,6 +313,7 @@ async def test_setup_preserves_provider_and_lifecycle_policy(stale_cache):
 
 
 @pytest.mark.parametrize("fault", [None, "egress", "volume", "identity", "html", "external"])
+@pytest.mark.story("qualification-needs-independent-evidence")
 async def test_independent_downloads_verify_policy_and_final_artifacts(tmp_path, monkeypatch, fault):
     original_root = demo.ROOT
     (tmp_path / "demo-video/out").mkdir(parents=True)
@@ -354,6 +364,7 @@ async def test_independent_downloads_verify_policy_and_final_artifacts(tmp_path,
 
 
 @pytest.mark.parametrize("fault", [None, "zdr", "deny", "price", "tokens", "budget"])
+@pytest.mark.story("inference-policy-held")
 async def test_live_relay_rejects_privacy_or_budget_drift_before_upstream(monkeypatch, fault):
     from aiohttp import web
     upstream = []
@@ -380,6 +391,7 @@ async def test_live_relay_rejects_privacy_or_budget_drift_before_upstream(monkey
     assert bool(relay.evidence_errors) == bool(fault)
 
 
+@pytest.mark.story("inference-policy-held")
 async def test_live_relay_accepts_screenshot_sized_requests_with_model_price_bound(monkeypatch):
     from aiohttp import web
     upstream = []

@@ -4,6 +4,14 @@
 These tests call ``Tools`` directly. They verify the boundary between Lathe and
 Daytona, but deliberately do not claim to cover Open WebUI loading or dispatch.
 
+Stories carried (JOURNEYS.md): lathe:first-call-just-works,
+lathe:long-work-backgrounds, lathe:python-state-persists,
+lathe:many-workers-one-truth (independent Tools instances, not live OWUI workers),
+lathe:return-after-absence, lathe:told-what-was-lost, lathe:input-refuses-ambiguity,
+lathe:web-results-saved-whole, lathe:person-sees-the-desktop,
+lathe:dead-service-not-shared, lathe:neighbors-share-sandbox (an unrelated
+listener on the desktop port is neither exposed nor stopped), lathe:tests-leave-nothing.
+
 Usage:
     uv run python test_integration.py
 
