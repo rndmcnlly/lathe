@@ -2972,8 +2972,9 @@ def _format_bash_result(output: str, exit_code: int | None,
             f"If the user is waiting for the result, wait for it: poll $CMD/exit with a "
             f"bounded loop (bash foreground_seconds up to 300). Otherwise tell them it is "
             f"running and carry on. A completion notice "
-            f"arrives with a later tool call (by the next bash call after it "
-            f"finishes); nothing wakes an idle conversation. If the "
+            f"arrives with a later tool result (at the latest, the first bash call "
+            f"to end after the job finishes, including a wait on it); nothing wakes "
+            f"an idle conversation. If the "
             f"user asks you to follow up unprompted and you have a timer or "
             f"scheduling tool, set one to check this CMD."
         )
@@ -3197,12 +3198,17 @@ async def _core_bash(valves, sandbox_id: str, client: httpx.AsyncClient, *,
         output, exit_code, was_truncated, meta,
         spill_path=spill_path,
     )
-    await _reap_bash_commands(
+    # Claim again as the call ends: a job that finished while this command ran
+    # (often a wait on it) reports with this result, not one call late.
+    notices = await _reap_bash_commands(
         valves, sandbox_id, client,
         preserve_log_for=cmd_id if was_truncated else None,
         release_lease_for=cmd_id,
+        claim_chat=claim_chat,
         discard_notice_for=cmd_id,
     )
+    if notices and on_notices:
+        on_notices(notices)
     if termination:
         raise _ToolFailure(f"Bash terminated without an exit code ({str(termination)[:120]}).\n{formatted}")
     return formatted
@@ -4693,7 +4699,8 @@ class Tools:
 
             A backgrounded job reports its completion once, prepended to a later
             tool result in the conversation that started it: often the next call,
-            and at the latest the next bash call after it finishes. Nothing wakes
+            and at the latest the first bash call to end after it finishes, so a
+            bounded wait on CMD/exit returns with the notice. Nothing wakes
             an idle conversation. If the user wants an unprompted follow-up and you have a
             timer or scheduling tool, set one, then check CMD/exit when it fires.
             A command whose foreground call failed midway (for example a server

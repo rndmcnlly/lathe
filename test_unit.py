@@ -1551,6 +1551,52 @@ async def test_background_notice_survives_lost_poller_on_another_worker(
             "true", workdir=str(tmp_path), __user__=USER, __chat_id__="chat")
 
 
+@pytest.mark.story("long-work-backgrounds", "many-workers-one-truth")
+async def test_wait_that_sees_a_job_finish_returns_its_notice(tools, sandbox, http, clock, tmp_path, monkeypatch):
+    # The AX playtest (#133): the agent's own bounded wait saw CMD/exit, but the
+    # notice came one call later. The job ends during the waiting call, after
+    # its start-of-call claim, and its poller (on another worker) never sees it.
+    monkeypatch.setattr(lathe, "_EPHEMERAL_ROOT", str(tmp_path / "lathe"))
+    other_worker = two_workers(tools)
+    deferred = []
+    def handler(request):
+        if request.method == "POST" and request.url.path == "/sb/files/upload":
+            path = Path(request.url.params["path"])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(request.content.split(b"\r\n\r\n", 1)[1].rsplit(b"\r\n--", 1)[0])
+            return httpx.Response(200)
+        if launches_bash(request):
+            if not deferred:  # the background job runs only once the wait has launched
+                deferred.append(request)
+                return httpx.Response(201, json={"id": "job", "state": "running"})
+            if deferred[-1] is not None:
+                run_launch(deferred[-1], check=True)
+                deferred.append(None)
+            run_launch(request, check=True)
+            return httpx.Response(201, json={"id": "wait", "state": "running"})
+        if request.method == "GET" and request.url.path.startswith("/sb/processes/"):
+            done = request.url.path.endswith("/wait")
+            return httpx.Response(200, json={"state": "terminal", "exitCode": 0} if done else {"state": "running"})
+        if (request.method, request.url.path) == ("POST", "/sb/processes"):
+            return httpx.Response(200, json=process(run_script(argv_of(request)[2])))
+        assert request.method == "DELETE"
+        return httpx.Response(204)
+    http(handler)
+    started = await tools.bash("echo long-job-output", workdir=str(tmp_path),
+                               foreground_seconds=0, __user__=USER, __chat_id__="chat")
+    cmd = re.search(r"CMD=(\S+)", started).group(1)
+    waited = await other_worker.bash(f"cat {tmp_path}/lathe/cmd/{cmd}/exit && echo waited-ok",
+                                     workdir=str(tmp_path), __user__=USER, __chat_id__="chat")
+    assert "waited-ok" in waited
+    assert waited.count("Background job completed") == 1 and "long-job-output" in waited
+    async with asyncio.timeout(5):  # the launching worker's poller gives up
+        while clock() < lathe._BG_BASH_POLL_MAX_SECONDS:
+            await asyncio.sleep(0)
+    for worker in (tools, other_worker):
+        assert "Background job completed" not in await worker.bash(
+            "true", workdir=str(tmp_path), __user__=USER, __chat_id__="chat")
+
+
 @pytest.mark.story("long-work-backgrounds")
 async def test_poller_treats_expired_process_record_as_finished(tools, http, clock, tmp_path, monkeypatch):
     # Daytona drops finished process records on its own schedule.
