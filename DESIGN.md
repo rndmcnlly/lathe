@@ -44,7 +44,9 @@ peek never starts anything.
 Commands are a closed, strictly validated vocabulary, not arbitrary API routes.
 `expose(target="vnc", access=...)` supplies the human's noVNC connection to the
 same screen, through the ordinary preview policy. Private access is strongly
-advised, not enforced by target; explicit public access remains an escape hatch.
+advised, not enforced by target; explicit public access remains an escape hatch,
+and the person (not the model) confirms it: a public preview is the one crossing
+whose consequence lands on people outside the conversation.
 Browser installation, other browsers and Playwright scripting remain ordinary
 sandbox program work.
 
@@ -60,8 +62,12 @@ conversation history; logging in grants sandbox software access to that session.
 displays images or self-contained interactive HTML to the human without adding
 their contents to model input. HTML is sandbox-controlled bytes, so Lathe never
 trusts OWUI's embed iframe (which may share the OWUI origin) with it: the
-document runs in a nested opaque-origin frame under a CSP without network
-egress or form submission. OWUI may still accept chat-input messages from that
+document runs in a nested opaque-origin frame under a CSP without fetch,
+subresource or form egress. One channel remains: a frame may always navigate
+itself, and no CSP directive or sandbox flag prevents it, so a report's script
+can send data in a URL and then load a remote page into the embed without
+Lathe's CSP (`test_browser.py`, #131). Reports built from untrusted scripts
+are therefore not safe to show. OWUI may still accept chat-input messages from that
 frame when a user enables same-origin embeds; this is a tolerated affordance
 for tinkerers, not a security boundary, and is deliberately undocumented to
 agents. Agents bundle assets with ordinary sandbox programs, not a Lathe asset

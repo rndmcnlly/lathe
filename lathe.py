@@ -5,12 +5,13 @@ author_url: https://adamsmith.as
 description: Coding agent tools (lathe, bash, read, write, edit, glob, grep, view, show, peek, poke, interpret, onboard, expose, pause, stop, destroy) backed by one persistent per-user sandbox that tools wake as needed.
 required_open_webui_version: 0.12.0
 requirements: httpx, pydantic>=2, cachetools, PyYAML
-version: 2.1.2
+version: 2.2.0
 licence: MIT
 """
 
 import asyncio
 import base64
+import functools
 import hashlib
 import html
 import inspect
@@ -55,6 +56,8 @@ def _build_tool_catalog(tools_instance) -> str:
         if name.startswith("_") or name == "lathe":
             continue
         if name == "destroy" and not tools_instance.valves.allow_sandbox_destroy:
+            continue
+        if name in ("peek", "poke") and not tools_instance.valves.allow_computer_use:
             continue
         sig = inspect.signature(method)
         params = [
@@ -186,6 +189,11 @@ async def _tool_context(emitter, fn, harness=None):
         except httpx.ResponseNotRead:
             detail = "(streamed error body not buffered)"
         result = f"API error: HTTP {e.response.status_code}: {detail}"
+        if e.response.status_code == 401 and '"DAYTONA_PROXY"' in detail:
+            # The proxy refused before the sandbox saw the request (#134).
+            result = ("Error: Daytona's proxy refused authentication, which happens for a few "
+                      "seconds after a sandbox wakes. The request did not reach the sandbox, so "
+                      "nothing ran; retry this call shortly. " + result)
     except Exception as e:
         await _emit(emitter, f"Error: {e}", done=True)
         result = f"Error: {e}"
@@ -457,6 +465,12 @@ async def _http_preview(valves, sandbox_id: str, port: int, user: dict,
 
     # Private or header-bearing requests fail before minting a bearer URL when
     # the wrapper configuration or trusted caller identity is unusable.
+    if not wrapper_configured and access == "private":
+        raise RuntimeError(
+            "Private HTTP preview unavailable: this deployment has no private preview service "
+            "(no wrapper is configured). An administrator can configure one. No public URL was "
+            "returned; use access=\"public\" only if the user explicitly asks for a link anyone can use."
+        )
     if access == "private" or upstream_headers:
         endpoint_parts = urllib.parse.urlsplit(endpoint)
         if (not endpoint or not credential or endpoint_parts.scheme != "https"
@@ -466,8 +480,9 @@ async def _http_preview(valves, sandbox_id: str, port: int, user: dict,
                 or not isinstance(user.get("id"), str) or not user["id"]
                 or not isinstance(user.get("email"), str) or not user["email"]):
             raise RuntimeError(
-                "HTTP preview unavailable. This request requires a correctly configured "
-                "wrapping service and trusted caller identity; no direct URL was returned."
+                "HTTP preview unavailable: the preview wrapper is misconfigured or the caller "
+                "identity is missing, so private and header-bearing previews fail closed. Ask "
+                "the administrator to check the preview_wrapper_* valves. No direct URL was returned."
             )
 
     try:
@@ -1481,8 +1496,10 @@ async def _core_show(valves, sandbox_id: str, client: httpx.AsyncClient, *,
     documents (8 MiB each). HTML must be self-contained: inline its scripts,
     styles, libraries, data, fonts, and images (as data: URIs) using sandbox
     programs first; Lathe does not resolve local references. HTML runs in an
-    isolated frame: scripts and inline content work, but it has no network
-    access, cannot submit forms, open windows, or reach the user's Open WebUI login.
+    isolated frame: scripts and inline content work, but it cannot fetch,
+    submit forms, open windows, or reach the user's Open WebUI login. A script
+    can still send data by navigating its own frame, so never embed secrets or
+    scripts from untrusted sources in a shown report.
     No server or public URL needed. Source files are not modified. A successful
     call confirms delivery, not browser execution or rendering correctness.
 
@@ -2541,7 +2558,9 @@ async def _core_peek(valves, sandbox_id: str, client: httpx.AsyncClient, *,
     """Observe the shared Chromium browser (the user can watch it) and the sandbox desktop. Never starts or changes anything.
     Browser first: page.text reads a tab's visible text, page.wait waits for text, a selector or a URL, page.list lists tabs.
     Screenshots return images; other commands return text. Read lathe(manpage="computer") before first use.
-    :param command: Browser, with args: {browser_commands}. Desktop (args in lathe(manpage="computer")): status, screenshot, screenshot.compressed, accessibility.tree, accessibility.find, display.info, mouse.position. Diagnostics: display.windows, process.status/logs/errors.
+    Browser commands, with args: {browser_commands}.
+    Desktop commands (args in lathe(manpage="computer")): status, screenshot, screenshot.compressed, accessibility.tree, accessibility.find, display.info, mouse.position. Diagnostics: display.windows, process.status/logs/errors.
+    :param command: A browser or desktop command listed in this tool's description.
     :param args: Command-specific JSON object. Strict types; unknown fields are rejected. Coordinates are native desktop pixels.
     """
     args = _computer_args(command, args, mutate=False)
@@ -2563,7 +2582,9 @@ async def _core_poke(valves, sandbox_id: str, client: httpx.AsyncClient, *,
     page.open launches it (starting the desktop if down); then page.click, page.type, page.save (url: fetch bytes with browser cookies; no url: save the tab as pdf/html/mhtml), page.eval (awaits promises).
     Read lathe(manpage="computer") before first use. Pause all input and screenshots during human login; continue only after the user says ready.
     Ask before first browser use unless requested, and before desktop input beyond it; once allowed, offer expose(target="vnc", access="private") as a live view.
-    :param command: Browser, with args: {browser_commands}. Desktop (args in lathe(manpage="computer")): mouse.click/move/drag/scroll, keyboard.type/press/hotkey, accessibility.focus/invoke/set_value. Lifecycle: start, stop, process.restart.
+    Browser commands, with args: {browser_commands}.
+    Desktop commands (args in lathe(manpage="computer")): mouse.click/move/drag/scroll, keyboard.type/press/hotkey, accessibility.focus/invoke/set_value. Lifecycle: start, stop, process.restart.
+    :param command: A browser, desktop or lifecycle command listed in this tool's description.
     :param args: Command-specific JSON object. Strict types; unknown fields are rejected. Never put passwords in tool arguments.
     """
     args = _computer_args(command, args, mutate=True)
@@ -2594,7 +2615,41 @@ for _core, _commands in ((_core_peek, _PEEK_COMMANDS), (_core_poke, _POKE_COMMAN
     _core.__doc__ = _core.__doc__.replace("{browser_commands}", _browser_command_reference(_commands))
 
 
+_COMPUTER_USE_DISABLED = (
+    "Error: the shared desktop and browser are turned off on this deployment by its "
+    "administrator (peek, poke and expose(target=\"vnc\") are unavailable). Use bash with curl "
+    "or other command-line tools instead, or ask the user to contact the administrator.")
+_COMPUTER_TOOL_OFF_DOC = (
+    "Turned off on this deployment by the administrator: the shared desktop and browser are "
+    "unavailable. Do not call; use bash with curl or other command-line tools.")
+
+
+def _computer_use_visibility(tools) -> None:
+    """Shrink or restore peek/poke descriptions to match allow_computer_use.
+
+    Open WebUI stores each tool's parameter schema at installation, but on
+    every request it applies the admin valves to this instance and then reads
+    the description from the live method's docstring. Instance attributes
+    shadow the class methods there, so a turned-off deployment stops paying
+    for desktop documentation without reinstalling the source.
+    """
+    for name in ("peek", "poke"):
+        tools.__dict__.pop(name, None)
+        if tools.valves.allow_computer_use:
+            continue
+        method = getattr(tools, name)
+
+        @functools.wraps(method)
+        async def turned_off(*args, **kwargs):
+            return _COMPUTER_USE_DISABLED
+        turned_off.__doc__ = _COMPUTER_TOOL_OFF_DOC
+        turned_off.__signature__ = inspect.signature(method)
+        tools.__dict__[name] = turned_off
+
+
 async def _computer_tool(tools, core, command, args, user, chat_id, emitter, model):
+    if not tools.valves.allow_computer_use:
+        return _COMPUTER_USE_DISABLED
     type_err = _check_tool_params({"command": command, "args": args}, core)
     if type_err:
         return type_err
@@ -2670,6 +2725,9 @@ def _build_bash_script(command: str, user_pairs: list[tuple[str, str]],
         "set -e -o pipefail\n"
         "rm -f -- \"${BASH_SOURCE[0]}\"\n"
         + f": > {_shell_quote(lease_path)}\n"
+        # One line for later orientation; the full text stays in chat history.
+        + f"printf '%s' {_shell_quote(' '.join(command.split())[:200])} > "
+        + f"{_shell_quote(pid_path.rsplit('/', 1)[0] + '/command')}\n"
         "export DEBIAN_FRONTEND=noninteractive "
         "GIT_TERMINAL_PROMPT=0 "
         "PIP_NO_INPUT=1 "
@@ -2692,6 +2750,9 @@ def _build_bash_script(command: str, user_pairs: list[tuple[str, str]],
         + notify_line
         + f"echo $BASHPID > {_shell_quote(pid_path)}\n"
         + f"exec > >(tee {_shell_quote(log_path)}) 2>&1\n"
+        # The preamble fails closed; the command itself runs as in a plain
+        # `bash -c`, like conventional agent harnesses: no errexit or pipefail.
+        + "set +e +o pipefail\n"
         + command
         + "\n"
     )
@@ -2908,8 +2969,9 @@ def _format_bash_result(output: str, exit_code: int | None,
             f"CMD={cmd_id}\n"
             f"Ref {_EPHEMERAL_ROOT}/cmd/$CMD/{{pid,log,exit}}\n"
             f"See lathe(manpage=\"background\") for peek/poll/kill recipes.\n"
-            f"Tell the user the command is running. Don't poll until they ask or "
-            f"you have a concrete reason to expect completion. A completion notice "
+            f"If the user is waiting for the result, wait for it: poll $CMD/exit with a "
+            f"bounded loop (bash foreground_seconds up to 300). Otherwise tell them it is "
+            f"running and carry on. A completion notice "
             f"arrives with a later tool call (by the next bash call after it "
             f"finishes); nothing wakes an idle conversation. If the "
             f"user asks you to follow up unprompted and you have a timer or "
@@ -2991,11 +3053,13 @@ async def _core_bash(valves, sandbox_id: str, client: httpx.AsyncClient, *,
                      claim_chat: str | None = None,
                      on_notices=None) -> str:
     """Execute a bash command in the sandbox. Non-interactive only.
+    For files, prefer the file tools: edit changes part of a file visibly and refuses
+    ambiguity (not sed -i), read shows numbered lines (not cat), write creates files.
     Each call uses a fresh non-login Bash shell; rc files are not sourced and
     shell state (such as exports and cd) does not persist between calls.
-    Runs with set -e -o pipefail: an unhandled command or pipeline failure can
-    abort the remaining script. Handle expected probe failures explicitly
-    (for example, with if or cmd || true); use && for commands with dependent prerequisites.
+    Runs like a plain `bash -c` (no set -e or pipefail): later commands run after
+    a failure, and the exit status is the last command's. Use && for commands with
+    dependent prerequisites, or add set -euo pipefail yourself.
     Nonzero command exits return an exit status and captured output, distinct
     from errors launching or observing execution.
     Commands that finish within the foreground window return output directly.
@@ -3677,6 +3741,8 @@ def _render_context(result: str) -> str:
             pass
         skills[name] = (desc, path)
     sections = context["sections"]
+    if not skills:
+        sections.append("# Available Skills\n\nNo skills found in the locations above.")
     if skills:
         lines = ["# Available Skills", "",
                  "Load a skill's full instructions with read(path) when the task matches its description.", ""]
@@ -3739,6 +3805,10 @@ def _build_onboard_script(project_path: str) -> str:
         project_md = read_agents_md(PROJECT, "Project Agent Instructions")
         if project_md:
             sections.append(project_md)
+        if not (global_md or project_md):
+            sections.append("# Agent Instructions\\n\\nNo AGENTS.md at " + os.path.join(PROJECT, "AGENTS.md")
+                            + " or " + os.path.join(GLOBAL, "AGENTS.md") + ". A project's AGENTS.md is how "
+                            "later conversations learn what was done and decided here.")
 
     """)
         + _SKILL_CATALOG_SCRIPT
@@ -3763,10 +3833,12 @@ def _build_onboard_script(project_path: str) -> str:
 # 2-5 exploratory turns models typically spend probing "what's here?" and
 # "what's installed?".
 
-def _build_snapshot_script(project_path: str) -> str:
+def _build_snapshot_script(project_path: str, ephemeral_root: str = _EPHEMERAL_ROOT,
+                           proc_root: str = "/proc") -> str:
     """Build first-call orientation with the same skill catalog as onboard()."""
     return (
-        "import subprocess, os, glob, json\n\nPROJECT = " + repr(project_path)
+        "import subprocess, os, glob, json, time\n\nPROJECT = " + repr(project_path)
+        + "\nEPHEMERAL = " + repr(ephemeral_root) + "\nPROC = " + repr(proc_root)
         + "\n" + textwrap.dedent("""\
     GLOBAL = os.path.expanduser("~/.agents")
     sections = []
@@ -3802,6 +3874,76 @@ def _build_snapshot_script(project_path: str) -> str:
     if info_lines:
         sections.append("\\n".join(info_lines))
 
+    # ── Still running from earlier conversations ─────────────────
+    # A returning agent cannot see live processes; list Lathe background jobs
+    # and listening ports, bounded, so it neither restarts nor forgets them.
+    def read(path, limit=200):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                return f.read(limit).strip()
+        except OSError:
+            return None
+
+    jobs = []
+    for job in sorted(glob.glob(os.path.join(EPHEMERAL, "cmd", "*"))):
+        pid = read(os.path.join(job, "pid"))
+        if os.path.exists(os.path.join(job, "exit")) or not (pid or "").isdigit():
+            continue
+        if not os.path.isdir(os.path.join(PROC, pid)):
+            continue  # stale: the sandbox was stopped since
+        age = int(time.time() - os.path.getmtime(os.path.join(job, "pid")))
+        jobs.append("CMD=" + os.path.basename(job) + " running for " + str(age) + " s: "
+                    + (read(os.path.join(job, "command")) or "(command not recorded)"))
+
+    sockets = {}
+    for table in ("tcp", "tcp6"):
+        rows = (read(os.path.join(PROC, "net", table), 1 << 20) or "").splitlines()[1:]
+        for row in rows:
+            fields = row.split()
+            if len(fields) > 9 and fields[3] == "0A":
+                address, port = fields[1].rsplit(":", 1)
+                loopback = address in ("0100007F", "00000000000000000000000001000000",
+                                       "0000000000000000FFFF00000100007F")
+                sockets[fields[9]] = (int(port, 16), loopback)
+    owners = {}
+    if sockets and os.path.isdir(PROC):
+        for pid in sorted((d for d in os.listdir(PROC) if d.isdigit()), key=int)[:4096]:
+            try:
+                links = [os.readlink(os.path.join(PROC, pid, "fd", fd))
+                         for fd in os.listdir(os.path.join(PROC, pid, "fd"))]
+            except OSError:
+                continue
+            for link in links:
+                if link.startswith("socket:[") and link[8:-1] in sockets:
+                    owners.setdefault(link[8:-1], pid)
+    listeners, hidden = {}, set()
+    for inode, (port, loopback) in sockets.items():
+        pid = owners.get(inode)
+        if not pid:
+            hidden.add(port)  # owned by another user: usually the provider's root daemons
+            continue
+        command = " ".join((read(os.path.join(PROC, pid, "cmdline"), 400) or "").split("\\0"))
+        if os.path.basename(command.split(" ")[0]).startswith("daytona"):
+            continue  # the provider's own daemons
+        scope = "loopback only" if loopback else "all interfaces"
+        listeners.setdefault(port, "port " + str(port) + " (" + scope + "): "
+                             + (command[:120] or "(no command line)"))
+    ports = [listeners[port] for port in sorted(listeners)][:12]
+    hidden -= set(listeners)
+    if jobs or ports:
+        lines = ["# Still running in this sandbox", "",
+                 "From earlier work; check before restarting or reusing a port."]
+        if jobs:
+            lines += ["", "Lathe background jobs (inspect $CMD/log; see lathe(manpage=\\"background\\")):"] + jobs[:12]
+        if ports:
+            lines += ["", "Listening ports:"] + ports
+        if hidden:
+            lines += ["", str(len(hidden)) + " more listening ports belong to other users "
+                      "(usually the provider's own daemons) and are not shown."]
+        sections.append("\\n".join(lines))
+    else:
+        sections.append("# Still running in this sandbox\\n\\nNo Lathe background jobs or listening services.")
+
     print(json.dumps({"sections": sections, "skills": skills}))
     """)
     )
@@ -3828,6 +3970,24 @@ def _installation_guidance(valves) -> str:
             "continue with available skills and local resources."
         )
     return "\n\n".join(parts)
+
+
+async def _confirm_public_preview(event_call, valves, vnc: bool, port: int,
+                                  upstream_headers: dict) -> bool:
+    """Ask the person, not the agent, whether to publish to anyone with the URL."""
+    what = ("the sandbox desktop, including every account logged in there" if vnc
+            else f"the service on port {port}")
+    message = (f"Anyone who has the URL will be able to use {what}, without signing in, "
+               f"for up to {valves.preview_expiry_seconds / 3600:g} hour(s) or until the "
+               "preview expires. They can forward it to others.")
+    if upstream_headers:
+        message += (" Every visitor will act with the injected headers ("
+                    + ", ".join(sorted(upstream_headers)) + ").")
+    message += " Choose cancel to keep it private."
+    return bool(await event_call({
+        "type": "confirmation",
+        "data": {"title": "Make a public preview?", "message": message},
+    }))
 
 
 def _sandbox_destroy_unavailable(valves) -> str:
@@ -3862,12 +4022,13 @@ async def _chat_auto_init(
         'For first-time application setup, read lathe(manpage="services") '
         "before installing or launching."
     )
-    parts.append(
-        "For websites that block curl or need JavaScript, a login or browser "
-        'cookies, use the shared Chromium via peek/poke page.* commands; read lathe(manpage="computer"). '
-        'Ask before browser use unless requested, and before desktop input beyond it. '
-        'peek(command="screenshot") captures the desktop without a custom shell pipeline.'
-    )
+    if valves.allow_computer_use:
+        parts.append(
+            "For websites that block curl or need JavaScript, a login or browser "
+            'cookies, use the shared Chromium via peek/poke page.* commands; read lathe(manpage="computer"). '
+            'Ask before browser use unless requested, and before desktop input beyond it. '
+            'peek(command="screenshot") captures the desktop without a custom shell pipeline.'
+        )
     guidance = _installation_guidance(valves)
     if guidance:
         parts.append(guidance)
@@ -3946,18 +4107,33 @@ async def _ensure_chat_init(
     )
 
 
+_TOOLBOX_STABLE_PROBES = 3  # consecutive successes required after a wake
+
+
 async def _wait_for_toolbox(valves, sandbox_id: str, client: httpx.AsyncClient, emitter=None, *, wait: bool = True):
-    """Ensure the workspace exists, retrying toolbox startup only during lifecycle work."""
+    """Ensure the workspace exists, retrying toolbox startup only during lifecycle work.
+
+    After a wake, Daytona's proxy can accept one request and refuse the next
+    for several seconds (#134), so lifecycle work waits for consecutive
+    successes; any failure resets the count.
+    """
     attempts = 30 if wait else 1
+    needed = _TOOLBOX_STABLE_PROBES if wait else 1
+    stable = 0
     for attempt in range(attempts):
         try:
             exit_code, _, _ = await _execute(
                 valves, sandbox_id, client, ["mkdir", "-p", "/home/daytona/workspace"],
                 timeout_ms=5000, http_timeout=10.0,
             )
-            if exit_code == 0:
+            stable = stable + 1 if exit_code == 0 else 0
+            if stable >= needed:
                 return
+            if stable:
+                await asyncio.sleep(1)
+                continue
         except (httpx.HTTPError, httpx.TimeoutException) as e:
+            stable = 0
             logger.debug("wait-for-toolbox: attempt %d failed: %s", attempt, e)
         if not wait:
             raise RuntimeError(
@@ -4355,6 +4531,15 @@ class Tools:
                 "back to a generic message."
             ),
         )
+        allow_computer_use: bool = Field(
+            True,
+            description=(
+                "Offer the shared desktop and browser (peek, poke, expose of vnc). Turn off when "
+                "sandboxes are too small for a desktop (it idles near 450 MB) or computer use is "
+                "not wanted: the tools then refuse, leave orientation and manuals, and shrink their "
+                "descriptions to one line. Their parameter schema stays until the source is reinstalled."
+            ),
+        )
         allow_sandbox_destroy: bool = Field(
             True,
             description=(
@@ -4396,6 +4581,17 @@ class Tools:
             json_schema_extra={"input": {"type": "password"}},
         )
 
+    # Open WebUI assigns admin valves to this instance on every request, just
+    # before reading tool descriptions, so assignment is where visibility follows.
+    @property
+    def valves(self):
+        return self._valves
+
+    @valves.setter
+    def valves(self, value):
+        self._valves = value
+        _computer_use_visibility(self)
+
     def __init__(self):
         self.valves = self.Valves()
         # Chat-scoped auto-init and background notices, drained into text results.
@@ -4409,7 +4605,8 @@ class Tools:
 
     # Manpage strings are interpolated via plain str.replace() in the
     # lathe() method, NOT str.format().  Known placeholders today:
-    # {tool_catalog}, {sandbox_setup_note}, {sandbox_destroy_note}, {preview_access_note}. Unknown
+    # {tool_catalog}, {sandbox_setup_note}, {sandbox_destroy_note}, {preview_access_note},
+    # {desktop_services_note}, {computer_manual_line}, {idle_pause_minutes}. Unknown
     # placeholders pass through unchanged (no KeyError), and literal
     # braces in shell/JSON/regex snippets (${VAR}, {pid,log,exit},
     # {"key":"value"}, {n,m}) are always safe.  If you add a new dynamic
@@ -4726,9 +4923,10 @@ class Tools:
             whose cookies have an expiry persist in the browser profile;
             session-only cookies survive a pause but not a sandbox stop.
 
-            Private access is strongly advised, as for shells and IDEs. Public
-            access requires the user's explicit informed approval: anyone with the
-            URL controls the desktop and its logged-in accounts. A failed private
+            Private access is strongly advised, as for shells and IDEs. Suggest
+            public access only when the user asks for it; Lathe then asks the person
+            to confirm, because anyone with the URL controls the desktop and its
+            logged-in accounts. A failed private
             request never downgrades automatically. Login gives sandbox software
             access to the logged-in account; tool screenshots enter conversation
             history. Never type passwords through tool arguments.
@@ -4809,16 +5007,13 @@ class Tools:
             Start applications with bash(), then expose(target="http:<port>",
             access="private"). expose never installs or starts applications.
             Shells and IDEs provide arbitrary execution: always keep them private.
-            For Daytona's built-in desktop, use poke(command="start"), then
-            expose(target="vnc", access="private"). See the computer manual for
-            readiness, shared control and human login; VNC ports are not selected
-            by the model. expose still does not start desktop processes.
+            {desktop_services_note}
 
             Quick workflow: inspect installation/port ownership; launch with
             bash(foreground_seconds=0); check HTTP and logs; expose privately;
             recheck after a pause or stop. Shell &/nohup does not select Lathe background
-            mode and may still wait for the foreground window. For independent
-            probes under set -e, use cmd || true when failure is expected.
+            mode and may still wait for the foreground window. Chain dependent
+            steps with &&: a failed probe does not stop the commands after it.
 
             ## Install and operate ordinary programs
 
@@ -4975,7 +5170,7 @@ class Tools:
             {sandbox_setup_note} Default working directory:
             /home/daytona/workspace. Use absolute sandbox paths for file tools.
             A sandbox is running, paused, stopped or deleted. An idle sandbox pauses
-            (15 minutes by default): files, processes and interpreter state are kept
+            after {idle_pause_minutes} minutes: files, processes and interpreter state are kept
             and the next tool call wakes it. Work does not progress while paused, and
             background jobs do not keep it awake. A stop keeps files but ends
             processes and interpreter state. Lathe never deletes on its own, but an
@@ -5018,8 +5213,7 @@ class Tools:
             - "interpret": persistent Python state and limitations (vs. one-shot bash).
             - "background": shell-job sidecars and inspection/poll/kill recipes.
             - "services": browser file transfer, sites, terminals, IDEs, headers, recovery.
-            - "computer": browser page commands, desktop peek/poke, screenshots and human handoff.
-            - "egress": network allowlist and user-assisted workarounds for blocked hosts.
+            {computer_manual_line}            - "egress": network allowlist and user-assisted workarounds for blocked hosts.
             - "version": installed toolkit version.
 
             ## Available tools
@@ -5063,8 +5257,20 @@ class Tools:
             await _emit(__event_emitter__, f"Lathe v{ver}", done=True)
             return f"Lathe toolkit version: {ver}"
 
+        if manpage == "computer" and not self.valves.allow_computer_use:
+            return _COMPUTER_USE_DISABLED
         if manpage in self._MANPAGES:
             content = self._MANPAGES[manpage]
+            computer = self.valves.allow_computer_use
+            content = content.replace("{desktop_services_note}", (
+                "For Daytona's built-in desktop, use poke(command=\"start\"), then\n"
+                "expose(target=\"vnc\", access=\"private\"). See the computer manual for\n"
+                "readiness, shared control and human login; VNC ports are not selected\n"
+                "by the model. expose still does not start desktop processes."
+            ) if computer else "The shared desktop and browser are turned off on this deployment.")
+            content = content.replace("{computer_manual_line}", (
+                '- "computer": browser page commands, desktop peek/poke, screenshots and human handoff.\n'
+            ) if computer else "")
             if manpage == "computer":
                 content = content.replace("{computer_commands}", _computer_command_reference())
             # Use .replace() rather than .format() so manpages with literal
@@ -5084,15 +5290,17 @@ class Tools:
                 content = content.replace("{tool_catalog}", _build_tool_catalog(self))
                 content = content.replace("{sandbox_setup_note}", setup_note)
                 content = content.replace("{sandbox_destroy_note}", destroy_note)
+                content = content.replace("{idle_pause_minutes}", f"{valves.idle_pause_minutes:g}")
             preview_note = (
                 "HTTP expose requires an explicit public/private access choice. Public requests try the wrapper, "
                 "then fall back to a direct signed bearer URL if wrapping is unavailable or refused (unless upstream_headers are requested). "
                 "Private requests require successful owner-authenticated wrapper registration and never downgrade to public. "
+                "Public previews ask the person to confirm before anything is published. "
                 "Choose private unless the user specifically requested public/world access."
                 if self.valves.preview_wrapper_url or self.valves.preview_wrapper_key else
                 "HTTP expose requires an explicit public/private access choice. Only public direct signed bearer URLs "
-                "are available on this deployment; private requests fail closed. Choose private unless the user "
-                "specifically requested public/world access."
+                "are available on this deployment, after the person confirms; private requests fail closed. "
+                "Choose private unless the user specifically requested public/world access."
             )
             preview_note += f" Upstream HTTP access lasts up to {self.valves.preview_expiry_seconds / 3600:g} hour(s); call expose again to renew."
             content = content.replace("{preview_access_note}", preview_note)
@@ -5107,6 +5315,7 @@ class Tools:
         index_lines = "\n".join(
             f"  {name}: {desc}"
             for name, desc in sorted(self._MANPAGE_INDEX.items())
+            if name != "computer" or self.valves.allow_computer_use
         )
         await _emit(__event_emitter__, f"Unknown manpage: {manpage}", done=True)
         return (
@@ -5517,13 +5726,14 @@ class Tools:
         __user__: dict = {},
         __chat_id__: str = "",
         __event_emitter__=None,
+        __event_call__=None,
     ) -> str:
         """Expose an already-running HTTP/WebSocket service. Does not install or start applications.
         For user file upload/download, interactive shells, browser VS Code IDEs,
         or static websites, first read lathe(manpage="services") for lifecycle
         guidance and optional handbook references, then launch with bash.
         :param target: "http:<port>" for an already-running HTTP service on port 1024–65535, or "vnc" for Daytona's built-in desktop (start with poke first). See the services/computer manuals for lifecycle and access safeguards.
-        :param access: Required policy: "private" authenticates the owner and fails closed; "public" allows anyone with the URL and may fall back to a direct bearer URL. Choose private unless the user explicitly approves public/world access. Shells, IDEs and VNC desktops should stay private: a public desktop grants control of logged-in accounts.
+        :param access: Required policy: "private" authenticates the owner and fails closed; "public" allows anyone with the URL, may fall back to a direct bearer URL, and asks the person to confirm in Open WebUI before anything is published. Choose private unless the user explicitly asks for public/world access. Shells, IDEs and VNC desktops should stay private: a public desktop grants control of logged-in accounts.
         :param tag: Optional untrusted hostname hint: lowercase letters, digits, internal hyphens, max 32 characters. Hostname text never proves identity or purpose.
         :param upstream_headers: Fixed values injected into every HTTP request/WebSocket handshake, for credentials the browser cannot hold (e.g. Authorization for an app with no login). Not needed for forwarding: browser headers the app's own pages send already pass through; never inject a CSRF marker. Replaces browser values case-insensitively. Requires a compatible wrapper, never direct fallback. Max 16 headers, 64-byte names, printable ASCII values up to 4096 bytes, 8192 bytes total. Routing/transport headers forbidden. Values remain in tool arguments; see services manual for trust boundaries.
         :param public_headers_acknowledged: Required true when access is "public" and upstream_headers is nonempty: every visitor then acts with the injected values. Set only after the user approves that.
@@ -5552,9 +5762,15 @@ class Tools:
         match = re.fullmatch(r"http:([0-9]{1,5})", target.strip().lower())
         if not vnc and not match:
             return 'Error: target must be "http:<port>" or "vnc". See the services/computer manuals for lifecycle and access safeguards.'
+        if vnc and not self.valves.allow_computer_use:
+            return _COMPUTER_USE_DISABLED
         port = _VNC_PORT if vnc else int(match[1])
         if not 1024 <= port <= 65535:
             return "Error: port must be between 1024 and 65535."
+        if access == "public" and __event_call__ is None:
+            return ("Error: a public preview needs the person's confirmation, and this interface "
+                    "cannot ask for it. Nothing was published. Use access=\"private\", or ask the "
+                    "user to retry from Open WebUI's chat interface.")
         harness = _HarnessDelivery(self._chat_state, __chat_id__)
 
         async def _run(client):
@@ -5575,6 +5791,11 @@ class Tools:
                 reason = await _unreachable_reason(self.valves, sandbox_id, client, port)
                 if reason:
                     raise _ToolFailure(reason)
+            if access == "public" and not await _confirm_public_preview(
+                    __event_call__, self.valves, vnc, port, upstream_headers):
+                await _emit(__event_emitter__, "Public preview cancelled", done=True)
+                return ("Public preview cancelled by the user. Nothing was published. "
+                        "Use access=\"private\" to share with the owner only.")
             await _emit(__event_emitter__, f"Generating URL for port {port}...")
             url, access_note = await _http_preview(
                 self.valves, sandbox_id, port, __user__, access, tag, client,

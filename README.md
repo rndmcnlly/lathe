@@ -17,7 +17,7 @@ Lathe does not import `open_webui.*`, use OWUI file storage, or change stored mo
 - **Per-user sandbox isolation** — Each OWUI user gets exactly one sandbox, identified by their email address. Users cannot access each other's sandboxes.
 - **Deployment label scoping** — Sandboxes are tagged with a `deployment_label` (e.g. `chat.example.com`), so multiple OWUI instances sharing a Daytona account do not collide.
 - **User secrets** — The `env_vars` UserValve is a password field (masked in UI), but its values are deliberately entrusted to the model through every `bash` command it can invoke. The model can read command environments and should be treated as able to disclose or misuse these credentials. Use narrowly scoped, revocable credentials only.
-- **Lifecycle confirmation**: `stop` and `destroy` require confirmation through Open WebUI's interactive dialog.
+- **Person-confirmed actions**: `stop`, `destroy` and public previews (`expose` with `access="public"`) require confirmation through Open WebUI's interactive dialog. Where no dialog is available, they refuse instead of proceeding.
 - **Model-facing guidance, not configuration changes**: Tool outputs contain prescriptive guidance and discovered AGENTS.md/skill context. Treat these as model-visible instructions, not merely data.
 
 ## Requirements
@@ -93,6 +93,7 @@ is useful for substantial guidance. Neither valve causes automatic fetching.
 | `sandbox_region` | *(empty)* | Daytona region for new sandboxes; must hold `sandbox_image` |
 | `auto_create_sandbox` | `true` | Auto-create a sandbox when none exists. Disable when sandboxes are provisioned externally |
 | `sandbox_missing_message` | *(empty)* | Message shown to the agent when no sandbox exists and `auto_create_sandbox` is off |
+| `allow_computer_use` | `true` | Offer the shared desktop and browser (`peek`, `poke`, `expose("vnc")`). Turn off for sandboxes too small for a desktop; the tools then refuse and their descriptions shrink without reinstalling |
 | `allow_sandbox_destroy` | `true` | Allow interactive, user-confirmed deletion through Lathe. Turn off when another service owns deletion |
 | `sandbox_destroy_disabled_message` | *(empty)* | Optional directions to the host's deletion workflow when Lathe deletion is off |
 | `sandbox_create_overrides` | `{}` | JSON of extra Daytona create args (see below) |
@@ -113,6 +114,21 @@ still finds sandboxes by their exact owner label, not by display name.
 > Lathe that deletes sandboxes carrying your `deployment_label` whose
 > `last_activity_at` is older than your retention policy, and alert when a
 > deletion fails.
+
+`retention.py` is a reference retention job to adapt, not a Lathe feature. It lists
+every sandbox carrying your `deployment_label`, reports owner, state, last activity
+and disk, oldest first, and selects those idle longer than `--older-than-days`:
+
+```bash
+DAYTONA_API_KEY=... uv run --script retention.py --label chat.example.com --older-than-days 90
+```
+
+It deletes only with `--delete`, only `paused` or `stopped` sandboxes with a single
+unambiguous owner, at most `--max-delete` (25) per run, and proves each deletion
+through the sandbox's own record. It exits nonzero when any deletion fails or cannot
+be proven, so cron or systemd `OnFailure=` can alert you. Give it its own Daytona key
+with `delete:sandboxes`. It does not warn anyone: tell the owners listed by a dry run
+before you delete their work.
 
 `persistent` sandboxes are accepted by Daytona's Linux API but absent from its
 published create schema. Treat that, and paused retention, as provider behavior
@@ -295,12 +311,17 @@ screenshot and continues. The password never needs to enter the chat.
 
 What administrators should know:
 
-- **No new valves or wrapper changes.** Upgrading from 1.1 adds `peek` and
-  `poke` to the existing toolkit. Desktop links use the same preview wrapper
-  and `preview_wrapper_*` valves as other `expose` targets.
-- **Private is advice, not enforcement.** As for shells and editors, the model is
-  told to use private access, but `access="public"` still works, including the
-  direct Daytona bearer URL fallback for deployments without the wrapper. A
+- **One valve to turn it off.** `allow_computer_use` (on by default) offers the
+  desktop and browser. Turn it off when sandboxes are too small for a desktop or
+  computer use is not wanted: `peek`, `poke` and `expose("vnc")` refuse, orientation
+  and manuals stop mentioning them, and their descriptions shrink to one line on
+  the next request (about 450 tokens saved per request). Open WebUI keeps their
+  short stored parameter schema until you reinstall the source. Desktop links use
+  the same preview wrapper and `preview_wrapper_*` valves as other `expose` targets.
+- **Private is advised; public is confirmed.** As for shells and editors, the model is
+  told to use private access. `access="public"` still works, including the
+  direct Daytona bearer URL fallback for deployments without the wrapper, but only
+  after the person confirms a dialog saying that anyone with the URL can use it. A
   public desktop URL lets anyone who has it control the desktop and every
   account logged in there. Failed private requests never fall back to public.
 - **A login is shared with the agent.** Keeping the password out of chat does
@@ -367,7 +388,7 @@ sandbox: ordinary tool calls wake a paused or stopped sandbox automatically.
 | `glob(pattern, max_lines)` | List workspace files using one native ripgrep glob |
 | `grep(pattern, files, max_lines)` | Search workspace text using ripgrep regex and one native file glob |
 | `view(path)` | Load an image into the model's visual context (PNG/JPEG/GIF/WebP, ≤ 4 MB, content-sniffed) |
-| `show(paths)` | Display 1–4 images (≤ 4 MB) or self-contained HTML documents (≤ 8 MB) inline to the user without adding them to model input. Stored with the chat; HTML runs in an isolated frame with no network access, whatever the OWUI iframe settings |
+| `show(paths)` | Display 1–4 images (≤ 4 MB) or self-contained HTML documents (≤ 8 MB) inline to the user without adding them to model input. Stored with the chat; HTML runs in an isolated frame that cannot fetch, submit forms or reach the Open WebUI session, whatever the OWUI iframe settings; its scripts can still leak data by navigating the frame itself (#131) |
 | `peek(command, args)` | Observe Daytona's shared desktop: screenshots, display, accessibility and diagnostics |
 | `poke(command, args)` | Send desktop input or change its lifecycle; coordinate human login explicitly |
 | `interpret(code, timeout)` | Run Python in a conversation-scoped persistent interpreter |
@@ -439,6 +460,7 @@ including dependency requirements. The focused run does not qualify the other to
 | `image/` | Dockerfile and builder for the sandbox image |
 | `handbook/` | Mutable agent reference guides for optional applications |
 | `DESIGN.md` | Human-facing tool story and responsibility boundaries |
+| `retention.py` | Reference retention job for administrators (dry run by default) |
 | `JOURNEYS.md` | Story map: administrators', users' and agents' needs, cited by tests |
 | `LANGUAGE.md` | Proposed vocabulary shared with Open WebUI, Daytona and host platforms |
 | `conftest.py` | Enforces that every test cites a JOURNEYS.md story |

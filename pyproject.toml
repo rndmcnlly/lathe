@@ -13,9 +13,9 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=1", "ripgrep>=15"]
+dev = ["pytest>=8", "pytest-asyncio>=1", "ripgrep>=15", "playwright>=1.65"]
 
 [tool.pytest.ini_options]
-testpaths = ["test_unit.py", "test_interpreter.py", "test_monitor.py", "test_demo_local.py"]
+testpaths = ["test_unit.py", "test_interpreter.py", "test_monitor.py", "test_demo_local.py", "test_browser.py", "test_retention.py"]
 asyncio_mode = "auto"
 addopts = "-q"

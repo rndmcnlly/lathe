@@ -60,7 +60,18 @@ and workflow guidance live in `lathe(manpage="computer")`.
   It uses the ordinary preview registration/policy, including upstream headers.
   It never starts the desktop and never downgrades failed private requests.
 - Private VNC is strong advice, not a target-specific harness restriction.
-  Explicit public access remains available, including direct bearer fallback.
+  Explicit public access remains available, including direct bearer fallback,
+  after the person confirms it in Open WebUI (since 2.2.0).
+
+## Turning it off
+
+`allow_computer_use=false` makes `peek`, `poke`, `expose(target="vnc")` and the
+computer manual refuse before any I/O and removes them from orientation, the
+overview and the tool catalog. Open WebUI stores tool parameter schemas at
+installation but re-reads descriptions from the live docstrings on every
+request after applying valves (`utils/tools.py`, 0.12.0 and 0.13.5), so the
+descriptions shrink without reinstalling; the stored parameter text stays short
+because command signatures live in the description.
 
 ## Coordination and limits
 

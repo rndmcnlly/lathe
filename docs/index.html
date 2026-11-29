@@ -149,7 +149,7 @@
         </div>
         <div class="tool-card">
             <h3>show</h3>
-            <p>Put images or interactive HTML reports in front of you in the conversation, without adding them to the agent's input. Tooltips and filters work; the report cannot reach the network.</p>
+            <p>Put images or interactive HTML reports in front of you in the conversation, without adding them to the agent's input. Tooltips and filters work; the report cannot fetch or reach your account, though its scripts could still send data by navigating the frame, so show only reports you trust.</p>
         </div>
         <div class="tool-card">
             <h3>interpret</h3>
@@ -161,7 +161,7 @@
         </div>
         <div class="tool-card">
             <h3>expose</h3>
-            <p>Give you a preview of a running service or the shared desktop, with explicit private or public access. Prefer private for desktops and logged-in accounts. The agent starts and checks the service first.</p>
+            <p>Give you a preview of a running service or the shared desktop, with explicit private or public access. Prefer private for desktops and logged-in accounts. A public preview asks you to confirm first. The agent starts and checks the service first.</p>
         </div>
         <div class="tool-card">
             <h3>onboard · lathe</h3>
@@ -257,8 +257,8 @@
     <ul class="limit-list trust-list">
         <li><strong>Sandbox data lives in Daytona.</strong> Lathe labels each sandbox with the Open WebUI user's email. Files survive pauses and stops until the sandbox is deleted.</li>
         <li><strong>User environment variables are credentials entrusted to the agent.</strong> Lathe injects them into every command the agent runs. The agent can print them, inspect process environments, or read generated command wrappers. Use scoped, revocable credentials.</li>
-        <li><strong>Choose each preview's access policy.</strong> Every preview is explicitly private (only you, after signing in through the deployment's preview wrapper) or public (anyone with the URL). Private never downgrades to public. Without a wrapper, a public preview without fixed headers may be Daytona's direct URL, a bearer link. The direct URL lasts 24 hours by default; the tool reports the wrapper's lease separately. A preview does not keep its service running or its sandbox awake.</li>
-        <li><strong>Shown images and reports are stored with the conversation.</strong> Open WebUI saves them, and an HTML report runs again each time you open it, isolated from your account and the network.</li>
+        <li><strong>Choose each preview's access policy.</strong> Every preview is explicitly private (only you, after signing in through the deployment's preview wrapper) or public (anyone with the URL, and only after you confirm a dialog saying so). Private never downgrades to public. Without a wrapper, a public preview without fixed headers may be Daytona's direct URL, a bearer link. The direct URL lasts 24 hours by default; the tool reports the wrapper's lease separately. A preview does not keep its service running or its sandbox awake.</li>
+        <li><strong>Shown images and reports are stored with the conversation.</strong> Open WebUI saves them, and an HTML report runs again each time you open it, isolated from your account. It cannot fetch from the network, but a script in it can still send data by navigating its own frame: do not show reports containing secrets or untrusted scripts.</li>
         <li><strong>Desktop screenshots are stored with the conversation.</strong> Each screenshot the agent takes is saved by Open WebUI, along with whatever was on screen. A public desktop preview lets anyone with the URL control the desktop and the accounts logged in there; ask for private.</li>
         <li><strong>Deletion destroys the sandbox.</strong> Lathe never deletes a sandbox on its own, but an administrator may run a retention job that deletes inactive ones, or let you delete yours after confirmation. Export important results or commit them to a remote repository first.</li>
         <li><strong>Updates are manual.</strong> Open WebUI stores the uploaded copy of <code>lathe.py</code>. An installed deployment does not receive fixes merely because the GitHub repository changed, and Lathe has no built-in update or notification mechanism.</li>

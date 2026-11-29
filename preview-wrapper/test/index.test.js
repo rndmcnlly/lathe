@@ -78,6 +78,7 @@ async function register(env, access = "private", tag = "", extra = {}) {
   return response.json();
 }
 
+// lathe:public-is-explicit, lathe:wrapper-plugs-in
 test("Lathe registration requires an explicit access policy", async () => {
   const env = environment();
   const response = await worker.fetch(new Request("https://preview.test/register", {
@@ -97,6 +98,7 @@ test("Lathe registration requires an explicit access policy", async () => {
   assert.equal(env.SUBDOMAINS.values.size, 0);
 });
 
+// lathe:public-is-explicit, lathe:wrapper-plugs-in, lathe:credentials-stay-server-side
 test("public registrations proxy without OIDC", async () => {
   const env = environment();
   const registration = await register(env, "public");
@@ -112,6 +114,7 @@ test("public registrations proxy without OIDC", async () => {
   assert.equal(await response.text(), "public content");
 });
 
+// lathe:private-means-owner-only, lathe:credentials-stay-server-side, lathe:wrapper-plugs-in, lathe:preview-claims-checkable
 test("private flow matches verified email and isolates the wrapper session", async () => {
   const env = environment();
   const registration = await register(env);
@@ -185,6 +188,7 @@ test("private flow matches verified email and isolates the wrapper session", asy
   assert.doesNotMatch(returnedCookies[0], /Domain=/i);
 });
 
+// lathe:private-means-owner-only
 test("private flow rejects a different verified email", async () => {
   const env = environment();
   const registration = await register(env);
@@ -216,6 +220,7 @@ test("private flow rejects a different verified email", async () => {
   assert.equal(callback.headers.get("set-cookie"), null);
 });
 
+// lathe:link-holder-knows-terms
 test("hostname templates expose selected hints and sanitize the final label", async () => {
   const env = environment();
   env.HOSTNAME_TEMPLATE = "Demo.{access}_{tag}.{email_user}";
@@ -226,6 +231,7 @@ test("hostname templates expose selected hints and sanitize the final label", as
   assert.equal(stored.access, "private");
 });
 
+// lathe:public-is-explicit
 test("hostname text never determines access policy", async () => {
   const env = environment();
   env.HOSTNAME_TEMPLATE = "private-{email}-{user_id}";
@@ -238,6 +244,7 @@ test("hostname text never determines access policy", async () => {
   assert.equal(await response.text(), "public content");
 });
 
+// lathe:private-means-owner-only
 test("legacy registration records are rejected", async () => {
   const env = environment();
   const host = "lathe-0123456789abcdef.preview.test";
@@ -255,6 +262,7 @@ test("legacy registration records are rejected", async () => {
   assert.equal(response.status, 404);
 });
 
+// lathe:link-holder-knows-terms, lathe:private-means-owner-only
 test("generic registrations cannot claim the Lathe hostname namespace", async () => {
   const env = environment();
   const response = await worker.fetch(new Request("https://preview.test/register", {
@@ -284,6 +292,7 @@ const appHeaders = { Authorization: "Basic YXBwOnNlY3JldA==", "X-App-Assertion":
 
 for (const access of ["public", "private"]) {
   for (const websocket of [false, true]) {
+    // lathe:upstream-headers-for-apps, lathe:credentials-stay-server-side, lathe:wrapper-plugs-in
     test(`${access} configured headers replace browser values on ${websocket ? "upgrade requests (mock HTTP response)" : "HTTP"}`, async () => {
       const env = environment();
       const registration = await register(env, access, "", { upstream_headers: appHeaders });
@@ -331,6 +340,7 @@ for (const access of ["public", "private"]) {
   }
 }
 
+// lathe:private-means-owner-only, lathe:upstream-headers-for-apps, lathe:credentials-stay-server-side
 test("private injected credentials never reach upstream for anonymous or wrong-owner sessions", async () => {
   const env = environment();
   const registration = await register(env, "private", "", { upstream_headers: appHeaders });
@@ -363,6 +373,7 @@ const invalidHeaders = [null, [], "headers", { Authorization: true },
   { Authorization: "secret-canary", authorization: "collision" },
 ];
 for (const [index, upstream_headers] of invalidHeaders.entries()) {
+  // lathe:upstream-headers-for-apps, lathe:credentials-stay-server-side, lathe:preview-claims-checkable
   test(`invalid header dictionary ${index} fails without storage or disclosure`, async () => {
     const env = environment();
     const response = await registrationRequest(env, {
@@ -374,6 +385,7 @@ for (const [index, upstream_headers] of invalidHeaders.entries()) {
   });
 }
 
+// lathe:upstream-headers-for-apps, lathe:preview-claims-checkable
 test("boundary-sized names and values, empty values, and empty dictionaries are supported", async () => {
   const env = environment();
   const headers = { ["X".repeat(64)]: "x".repeat(4096), "X-Empty": "" };
@@ -400,6 +412,7 @@ test("boundary-sized names and values, empty values, and empty dictionaries are 
   }
 });
 
+// lathe:wrapper-fails-closed-when-misconfigured, lathe:credentials-stay-server-side
 test("control-plane authority and encryption configuration fail closed", async () => {
   const env = environment();
   const body = { subdomain: "demo", target: "https://service.test", upstream_headers: appHeaders };
@@ -413,6 +426,7 @@ test("control-plane authority and encryption configuration fail closed", async (
   }
 });
 
+// lathe:wrapper-credentials-rotate-and-revoke, lathe:upstream-headers-for-apps, lathe:credentials-stay-server-side
 test("replacement removes old injections, encrypted records are host-bound, and revocation is enforced", async () => {
   const env = environment();
   const body = { subdomain: "demo", target: "https://service.test", upstream_headers: appHeaders };
@@ -435,6 +449,7 @@ test("replacement removes old injections, encrypted records are host-bound, and 
   assert.equal((await worker.fetch(new Request("https://demo.preview.test"), env)).status, 404);
 });
 
+// lathe:wrapper-credentials-rotate-and-revoke
 test("token rotation preserves leases; encryption key rotation invalidates them", async () => {
   const env = environment();
   const registration = await register(env, "public", "", { upstream_headers: appHeaders });
@@ -448,6 +463,7 @@ test("token rotation preserves leases; encryption key rotation invalidates them"
   assert.equal((await worker.fetch(new Request(registration.url), env)).status, 404);
 });
 
+// lathe:lease-enforced, lathe:credentials-stay-server-side
 test("absolute expiry, ciphertext tampering, and plaintext header records cannot proxy", async () => {
   const env = environment();
   const registration = await register(env, "public", "", { upstream_headers: appHeaders });
@@ -465,6 +481,7 @@ test("absolute expiry, ciphertext tampering, and plaintext header records cannot
   }
 });
 
+// lathe:lease-enforced
 test("encrypted registrations enforce absolute expiry even before KV eviction", async (t) => {
   const env = environment();
   const registration = await register(env, "public", "", { upstream_headers: appHeaders });
@@ -480,6 +497,7 @@ test("encrypted registrations enforce absolute expiry even before KV eviction", 
   assert.equal(forwarded, 0, "expired decrypted registration must not reach upstream");
 });
 
+// lathe:credentials-stay-server-side
 test("upstream transport failures cannot disclose target or credentials", async () => {
   const env = environment();
   const registration = await register(env, "public", "", { upstream_headers: appHeaders });
@@ -516,6 +534,7 @@ async function proxied(access, headers = {}, extra = {}) {
 }
 
 for (const access of ["public", "private"]) {
+  // lathe:apps-work-behind-wrapper, lathe:preview-claims-checkable
   test(`${access} unknown application headers and Origin are forwarded unchanged (F1, F3, F4, F6)`, async () => {
     const { upstream, host } = await proxied(access, (publicHost) => ({
       "X-Pocket": "1", "X-Some-Unknown-Header-Name": "v", Origin: `https://${publicHost}`,
@@ -528,11 +547,13 @@ for (const access of ["public", "private"]) {
     assert.equal(upstream.get("authorization"), "Bearer app-token-123");
   });
 
+  // lathe:apps-work-behind-wrapper, lathe:preview-claims-checkable
   test(`${access} browser Basic authentication reaches upstream unchanged (F7)`, async () => {
     const { upstream } = await proxied(access, { Authorization: "Basic YXBwOnNlY3JldA==" });
     assert.equal(upstream.get("authorization"), "Basic YXBwOnNlY3JldA==");
   });
 
+  // lathe:apps-work-behind-wrapper, lathe:preview-claims-checkable
   test(`${access} Fetch Metadata reaches upstream unchanged on a POST navigation (F8)`, async () => {
     const metadata = { "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate",
       "Sec-Fetch-Dest": "document", "Sec-Fetch-User": "?1" };
@@ -540,12 +561,14 @@ for (const access of ["public", "private"]) {
     for (const [name, value] of Object.entries(metadata)) assert.equal(upstream.get(name), value, name);
   });
 
+  // lathe:apps-work-behind-wrapper, lathe:preview-claims-checkable
   test(`${access} upstream receives Daytona provider headers on ordinary requests (D1)`, async () => {
     const { upstream } = await proxied(access);
     assert.equal(upstream.get("x-daytona-disable-cors"), "true");
     assert.equal(upstream.get("x-daytona-skip-preview-warning"), "true");
   });
 
+  // lathe:apps-work-behind-wrapper, lathe:preview-claims-checkable
   test(`${access} browser values cannot override Daytona provider headers (D2)`, async () => {
     const { upstream } = await proxied(access, {
       "X-Daytona-Disable-CORS": "false", "x-daytona-skip-preview-warning": "false",
@@ -554,6 +577,7 @@ for (const access of ["public", "private"]) {
     assert.equal(upstream.get("x-daytona-skip-preview-warning"), "true");
   });
 
+  // lathe:credentials-stay-server-side, lathe:preview-claims-checkable
   test(`${access} wrapper-controlled browser headers never reach upstream (R1-R8)`, async () => {
     const removed = {
       "X-Forwarded-For": "203.0.113.9", "x-FORWARDED-proto": "http", "CF-Connecting-IP": "203.0.113.9",
@@ -572,6 +596,7 @@ for (const access of ["public", "private"]) {
     assert.equal(upstream.get("x-forwarded-proto"), "https");
   });
 
+  // lathe:preview-claims-checkable
   test(`${access} Connection-nominated headers are removed without any injection (C1)`, async () => {
     const { upstream } = await proxied(access, { Connection: "X-Pocket", "X-Pocket": "1", "X-Other": "2" });
     assert.equal(upstream.get("x-pocket"), null);
@@ -579,6 +604,7 @@ for (const access of ["public", "private"]) {
     assert.equal(upstream.get("x-other"), "2");
   });
 
+  // lathe:upstream-headers-for-apps, lathe:preview-claims-checkable
   test(`${access} injection survives a Connection header naming it (C2)`, async () => {
     const { upstream } = await proxied(access, { Connection: "X-Injected", "x-injected": "forged" },
       { upstream_headers: { "X-Injected": "configured" } });
@@ -601,6 +627,7 @@ for (const [status, body] of [
   [200, "served by 3000-sbxtoken42.daytonaproxy01.net"],
   [302, "moved from sbxtoken42"],
 ]) {
+  // lathe:apps-work-behind-wrapper, lathe:preview-claims-checkable
   test(`${status} application body of ${body.length} bytes passes through (E1)`, async () => {
     const response = await errorResponse(status, body);
     assert.equal(response.status, status);
@@ -615,6 +642,7 @@ for (const [status, body] of [
   [403, '{"detail":"invalid preview token SbxToken42"}'],
   [404, "x".repeat(64 * 1024 + 1)],
 ]) {
+  // lathe:credentials-stay-server-side, lathe:preview-claims-checkable
   test(`${status} application body naming the upstream or over 64 KiB is replaced (E2) ${body.length}`, async () => {
     const response = await errorResponse(status, body, { headers: {
       "content-type": "application/json", "content-length": String(body.length), "x-app": "kept",
@@ -629,6 +657,7 @@ for (const [status, body] of [
   });
 }
 
+// lathe:credentials-stay-server-side
 test("error body cut short mid-read is replaced, keeping the status", async () => {
   const body = new ReadableStream({
     start(controller) { controller.enqueue(new TextEncoder().encode("partial 3000-sbxtoken42")); },
@@ -641,6 +670,7 @@ test("error body cut short mid-read is replaced, keeping the status", async () =
   assert.doesNotMatch(text.toLowerCase(), /sbxtoken42/);
 });
 
+// lathe:apps-work-behind-wrapper
 test("HEAD error responses keep their status and carry no body", async () => {
   const response = await errorResponse(500, null, { method: "HEAD" });
   assert.equal(response.status, 500);
@@ -648,6 +678,7 @@ test("HEAD error responses keep their status and carry no body", async () => {
 });
 
 for (const token of [undefined, ""]) {
+  // lathe:wrapper-fails-closed-when-misconfigured
   test(`registration fails closed when REGISTER_TOKEN is ${JSON.stringify(token)}`, async () => {
     const env = environment();
     env.REGISTER_TOKEN = token;

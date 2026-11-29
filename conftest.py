@@ -5,7 +5,9 @@ story defined in JOURNEYS.md, or one of the reserved labels ``pin`` (exists only
 because today's implementation does) and ``implementation`` (an internal check
 with no user-facing need). Collection fails on a missing marker, an unknown slug,
 a slug defined twice, or a ``lathe:<slug>`` citation in JOURNEYS.md, another
-root Markdown file or a test module that the map does not define.
+root Markdown file or a test module that the map does not define. The preview
+wrapper's Node tests (``preview-wrapper/test/*.test.js``) cite stories with a
+``// lathe:<slug>, lathe:<slug>`` line directly above each ``test(`` call.
 """
 
 import re
@@ -17,7 +19,7 @@ import pytest
 JOURNEYS = Path(__file__).with_name("JOURNEYS.md")
 RESERVED = {"pin", "implementation"}
 _DEFINITION = re.compile(r"^- \*\*([a-z0-9-]+)\*\*", re.MULTILINE)
-_CITATION = re.compile(r"lathe:([a-z0-9-]+)")
+_CITATION = re.compile(r"(?<![\w-])lathe:([a-z0-9-]+)")
 
 
 def journey_slugs(text: str, citing: list[Path]) -> set[str]:
@@ -42,11 +44,21 @@ def pytest_configure(config):
     )
 
 
+def uncited_js_tests(path: Path) -> list[str]:
+    """Node test() call sites lacking a `// lathe:<slug>` line directly above."""
+    lines = path.read_text().splitlines()
+    return [f"{path.name}:{n + 1}: no // lathe: citation above test()"
+            for n, line in enumerate(lines)
+            if re.match(r"\s*test\(", line) and not (n and re.match(r"\s*// lathe:", lines[n - 1]))]
+
+
 def pytest_collection_modifyitems(config, items):
     root = JOURNEYS.parent
-    citing = [p for p in sorted(root.glob("*.md")) + sorted(root.glob("test_*.py")) if p != JOURNEYS]
+    js_tests = sorted((root / "preview-wrapper" / "test").glob("*.test.js"))
+    citing = [p for p in sorted(root.glob("*.md")) + sorted(root.glob("test_*.py")) + js_tests
+              if p != JOURNEYS]
     known = journey_slugs(JOURNEYS.read_text(), citing) | RESERVED
-    problems = []
+    problems = [problem for path in js_tests for problem in uncited_js_tests(path)]
     for item in items:
         slugs = [slug for mark in item.iter_markers("story") for slug in mark.args]
         if not slugs:
