@@ -5760,8 +5760,8 @@ class Tools:
         :param target: "http:<port>" for an already-running HTTP service on port 1024–65535, or "vnc" for Daytona's built-in desktop (start with poke first). See the services/computer manuals for lifecycle and access safeguards.
         :param access: Required policy: "private" authenticates the owner and fails closed; "public" allows anyone with the URL, may fall back to a direct bearer URL, and asks the person to confirm in Open WebUI before anything is published. Choose private unless the user explicitly asks for public/world access. Shells, IDEs and VNC desktops should stay private: a public desktop grants control of logged-in accounts.
         :param tag: Optional untrusted hostname hint: lowercase letters, digits, internal hyphens, max 32 characters. Hostname text never proves identity or purpose.
-        :param upstream_headers: Fixed values injected into every HTTP request/WebSocket handshake, for credentials the browser cannot hold (e.g. Authorization for an app with no login). Not needed for forwarding: browser headers the app's own pages send already pass through; never inject a CSRF marker. Replaces browser values case-insensitively. Requires a compatible wrapper, never direct fallback. Max 16 headers, 64-byte names, printable ASCII values up to 4096 bytes, 8192 bytes total. Routing/transport headers forbidden. Values remain in tool arguments; see services manual for trust boundaries.
-        :param public_headers_acknowledged: Required true when access is "public" and upstream_headers is nonempty: every visitor then acts with the injected values. Set only after the user approves that.
+        :param upstream_headers: Rarely needed; omit it. Fixed headers injected into every request, for a credential the browser cannot hold. Browser headers already pass through. Read lathe(manpage="headers") before using.
+        :param public_headers_acknowledged: Only with access="public" and upstream_headers: true after the user approves every visitor acting with those values.
         """
         type_err = _check_tool_params(
             {"target": target, "access": access, "tag": tag,

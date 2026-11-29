@@ -1240,6 +1240,19 @@ async def test_every_manual_page_is_discoverable(tools, computer):
         assert not (await tools.lathe(page)).startswith(("Error:", "Unknown manpage"))
 
 
+@pytest.mark.story("decision-time-schema-sufficient", "manual-on-demand")
+async def test_manuals_named_in_tool_descriptions_exist(tools):
+    # Rare details (expose's upstream_headers) live in a manual the schema
+    # names; a renamed or missing page would strand the agent at decision time.
+    named = set()
+    for name, method in inspect.getmembers(type(tools), inspect.isfunction):
+        if not name.startswith("_") and method.__doc__:
+            named.update(re.findall(r'lathe\(manpage="([^"]+)"\)', method.__doc__))
+    assert {"services", "headers"} <= named
+    for page in named:
+        assert not (await tools.lathe(page)).startswith(("Error:", "Unknown manpage")), page
+
+
 @pytest.mark.parametrize("configured", [False, True])
 @pytest.mark.story("agent-orients-once")
 async def test_chat_init_and_notice_delivery(tools, transport, configured):
