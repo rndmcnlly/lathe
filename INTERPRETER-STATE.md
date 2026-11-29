@@ -95,7 +95,8 @@ sandbox-side (`CMD/notify`, naming the chat) before the command runs; a result
 returned in the foreground marks it delivered. Otherwise the completion is
 claimed by an atomic rename and reported by whichever worker claims it: the
 launching worker's next tool call after its poller sees the job end, or any
-worker's next bash call in that chat. A worker that dies mid-command therefore
+worker's bash call in that chat, which claims both as it starts and as it ends
+(so a call that waited for the job returns its notice). A worker that dies mid-command therefore
 cannot lose the outcome; the rare cost is a redundant notice for a result that
 was already delivered (a failed discard, or a concurrent bash call in the same
 chat). Nothing wakes an idle chat. Bash logs and exit evidence remain sandbox-side. Preview

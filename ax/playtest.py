@@ -422,6 +422,8 @@ async def main():
     ap.add_argument("--context", type=int, default=24_000, help="simulated context window, tokens")
     ap.add_argument("--image", default=os.environ.get("LATHE_TEST_IMAGE", DEFAULT_IMAGE))
     ap.add_argument("--region", default=os.environ.get("LATHE_TEST_REGION", DEFAULT_REGION))
+    ap.add_argument("--no-computer-use", action="store_true",
+                    help="set the allow_computer_use valve off, as a small-model deployment would")
     opts = ap.parse_args()
     global CONTEXT_TOKENS
     CONTEXT_TOKENS = opts.context
@@ -452,6 +454,8 @@ async def main():
     v.deployment_label = label
     v.sandbox_image, v.sandbox_region = opts.image, opts.region
     v.idle_pause_minutes = 10
+    v.allow_computer_use = not opts.no_computer_use
+    tools.valves = v  # as Open WebUI assigns valves per request: descriptions follow
     # Safety net if this process dies before cleanup: Daytona deletes the sandbox itself.
     v.sandbox_create_overrides = json.dumps({"lifecycle_policy": {
         "idle_expiry_seconds": 1800, "on_idle_timeout": "delete",
@@ -464,7 +468,8 @@ async def main():
     (rundir / "tool_specs.json").write_text(json.dumps(specs, indent=1))
     log.log("run_start", runid=runid, model=opts.model, label=label, image=opts.image, region=opts.region,
             lathe_version=re.search(r"^version:\s*(.+)$", lathe.__doc__ or "", re.M)[1],
-            spec_chars=len(json.dumps(specs)), context_tokens=CONTEXT_TOKENS, max_steps=MAX_STEPS)
+            spec_chars=len(json.dumps(specs)), context_tokens=CONTEXT_TOKENS, max_steps=MAX_STEPS,
+            allow_computer_use=v.allow_computer_use)
     print(f"run {runid}: {len(specs)} tools, spec {len(json.dumps(specs))} chars, image {opts.image}")
 
     budget = Budget(opts.budget_usd)
