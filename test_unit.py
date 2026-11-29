@@ -203,7 +203,8 @@ def test_orientation_lists_what_is_still_running(tmp_path):
         + row.format(n=0, addr="00000000", port=8000, st="0A", inode=5001)
         + row.format(n=1, addr="0100007F", port=5173, st="0A", inode=5002)
         + row.format(n=2, addr="00000000", port=2280, st="0A", inode=5003)
-        + row.format(n=3, addr="0100007F", port=40000, st="01", inode=5004))  # established, not listening
+        + row.format(n=3, addr="0100007F", port=40000, st="01", inode=5004)  # established, not listening
+        + row.format(n=4, addr="00000000", port=22220, st="0A", inode=5005))  # root-owned: fds not visible
     script = lathe._build_snapshot_script(str(tmp_path / "work"), str(ephemeral), str(proc))
     out = subprocess.run([sys.executable, "-c", script], text=True, capture_output=True, timeout=30)
     assert out.returncode == 0, out.stderr
@@ -213,7 +214,8 @@ def test_orientation_lists_what_is_still_running(tmp_path):
     assert "CMD=done" not in running and "CMD=stale" not in running
     assert "port 8000 (all interfaces): python3 -m http.server 8000" in running
     assert "port 5173 (loopback only): node dev.js" in running
-    assert "2280" not in running and "40000" not in running
+    assert "2280" not in running and "40000" not in running and "22220" not in running
+    assert "1 more listening ports belong to other users" in running
     # With nothing running, it says so rather than staying silent.
     empty = subprocess.run([sys.executable, "-c", lathe._build_snapshot_script(
         str(tmp_path / "work"), str(tmp_path / "none"), str(tmp_path / "noproc"))],

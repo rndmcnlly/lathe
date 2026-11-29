@@ -929,7 +929,17 @@ asyncio.run(main())
         # Files and durable session history survive, but Python memory does not.
         reloaded = Tools()
         reloaded.valves = tools.Valves(**tools.valves.model_dump())
-        output = await reloaded.interpret("print('contract_value' in globals())", **ctx)
+        # The proxy can still refuse requests seconds into a wake (#134); this
+        # probe only prints, so repeating it after a refusal is harmless.
+        started = time.monotonic()
+        while True:
+            output = await reloaded.interpret("print('contract_value' in globals())", **ctx)
+            refused = "outcome may be unknown" in output and "401" in output
+            if not refused or time.monotonic() - started >= 120:
+                break
+            await asyncio.sleep(2)
+        if time.monotonic() - started >= 1:
+            print(f"  interpreter probe waited {time.monotonic() - started:.0f} s for proxy auth")
         require("interpreter was reset" in output and output.rstrip().endswith("False"), output)
 
     async def stop_paused_keeps_sandbox_and_disk():

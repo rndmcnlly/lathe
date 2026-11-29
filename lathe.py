@@ -3916,16 +3916,20 @@ def _build_snapshot_script(project_path: str, ephemeral_root: str = _EPHEMERAL_R
             for link in links:
                 if link.startswith("socket:[") and link[8:-1] in sockets:
                     owners.setdefault(link[8:-1], pid)
-    listeners = {}
+    listeners, hidden = {}, set()
     for inode, (port, loopback) in sockets.items():
         pid = owners.get(inode)
-        command = " ".join((read(os.path.join(PROC, pid, "cmdline"), 400) or "").split("\\0")) if pid else ""
+        if not pid:
+            hidden.add(port)  # owned by another user: usually the provider's root daemons
+            continue
+        command = " ".join((read(os.path.join(PROC, pid, "cmdline"), 400) or "").split("\\0"))
         if os.path.basename(command.split(" ")[0]).startswith("daytona"):
             continue  # the provider's own daemons
         scope = "loopback only" if loopback else "all interfaces"
         listeners.setdefault(port, "port " + str(port) + " (" + scope + "): "
-                             + (command[:120] or "owner not visible"))
+                             + (command[:120] or "(no command line)"))
     ports = [listeners[port] for port in sorted(listeners)][:12]
+    hidden -= set(listeners)
     if jobs or ports:
         lines = ["# Still running in this sandbox", "",
                  "From earlier work; check before restarting or reusing a port."]
@@ -3933,6 +3937,9 @@ def _build_snapshot_script(project_path: str, ephemeral_root: str = _EPHEMERAL_R
             lines += ["", "Lathe background jobs (inspect $CMD/log; see lathe(manpage=\\"background\\")):"] + jobs[:12]
         if ports:
             lines += ["", "Listening ports:"] + ports
+        if hidden:
+            lines += ["", str(len(hidden)) + " more listening ports belong to other users "
+                      "(usually the provider's own daemons) and are not shown."]
         sections.append("\\n".join(lines))
     else:
         sections.append("# Still running in this sandbox\\n\\nNo Lathe background jobs or listening services.")
