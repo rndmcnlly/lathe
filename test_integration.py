@@ -631,9 +631,20 @@ asyncio.run(main())
         output = await tools.interpret("print(contract_value + 2)", **ctx)
         require(output.rstrip().endswith("42"), output)
 
+    async def observe_after_cold_boot(observe, *args):
+        # Proxy authentication can briefly flap after Daytona reports Running.
+        # Retry only read-only observations and only for that provider response.
+        deadline = time.monotonic() + 30
+        while True:
+            output = await observe(*args, **ctx)
+            if ('API error: HTTP 401' not in output or '"source":"DAYTONA_PROXY"' not in output
+                    or time.monotonic() >= deadline):
+                return output
+            await asyncio.sleep(1)
+
     async def workspace_survives_stop():
         await change_state("stop", "stopped")
-        output = await tools.read(test_file, **ctx)
+        output = await observe_after_cold_boot(tools.read, test_file)
         require(canary in output and "OMEGA" in output, output)
         # Files and durable session history survive, but Python memory does not.
         reloaded = Tools()
@@ -661,9 +672,11 @@ asyncio.run(main())
             for key in ("idle_expiry_seconds", "on_idle_timeout", "timeout_seconds", "on_timeout", "wake_on_request"):
                 require(after["lifecycle_policy"].get(key) == before["lifecycle_policy"].get(key),
                         f"Restart changed lifecycle policy setting {key}")
-            output = await tools.read(test_file, **ctx)
+            output = await observe_after_cold_boot(tools.read, test_file)
             require(canary in output and "OMEGA" in output, output)
-            output = await tools.bash("test ! -e /dev/shm/lathe-restart-probe && echo memory-cleared", **ctx)
+            output = await observe_after_cold_boot(
+                tools.bash, "test ! -e /dev/shm/lathe-restart-probe && echo memory-cleared",
+            )
             require(output.rstrip().endswith("memory-cleared"), output)
 
     async def disabled_auto_create_is_respected():
