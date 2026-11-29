@@ -189,6 +189,11 @@ async def _tool_context(emitter, fn, harness=None):
         except httpx.ResponseNotRead:
             detail = "(streamed error body not buffered)"
         result = f"API error: HTTP {e.response.status_code}: {detail}"
+        if e.response.status_code == 401 and '"DAYTONA_PROXY"' in detail:
+            # The proxy refused before the sandbox saw the request (#134).
+            result = ("Error: Daytona's proxy refused authentication, which happens for a few "
+                      "seconds after a sandbox wakes. The request did not reach the sandbox, so "
+                      "nothing ran; retry this call shortly. " + result)
     except Exception as e:
         await _emit(emitter, f"Error: {e}", done=True)
         result = f"Error: {e}"
@@ -4095,18 +4100,33 @@ async def _ensure_chat_init(
     )
 
 
+_TOOLBOX_STABLE_PROBES = 3  # consecutive successes required after a wake
+
+
 async def _wait_for_toolbox(valves, sandbox_id: str, client: httpx.AsyncClient, emitter=None, *, wait: bool = True):
-    """Ensure the workspace exists, retrying toolbox startup only during lifecycle work."""
+    """Ensure the workspace exists, retrying toolbox startup only during lifecycle work.
+
+    After a wake, Daytona's proxy can accept one request and refuse the next
+    for several seconds (#134), so lifecycle work waits for consecutive
+    successes; any failure resets the count.
+    """
     attempts = 30 if wait else 1
+    needed = _TOOLBOX_STABLE_PROBES if wait else 1
+    stable = 0
     for attempt in range(attempts):
         try:
             exit_code, _, _ = await _execute(
                 valves, sandbox_id, client, ["mkdir", "-p", "/home/daytona/workspace"],
                 timeout_ms=5000, http_timeout=10.0,
             )
-            if exit_code == 0:
+            stable = stable + 1 if exit_code == 0 else 0
+            if stable >= needed:
                 return
+            if stable:
+                await asyncio.sleep(1)
+                continue
         except (httpx.HTTPError, httpx.TimeoutException) as e:
+            stable = 0
             logger.debug("wait-for-toolbox: attempt %d failed: %s", attempt, e)
         if not wait:
             raise RuntimeError(

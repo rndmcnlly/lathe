@@ -1707,7 +1707,46 @@ async def test_startup_readiness_retries_and_creates_workspace(
     async with httpx.AsyncClient(transport=transport(handler)) as client:
         sandbox_id, _ = await lathe._ensure_sandbox(tools.valves, USER["email"], client)
     assert sandbox_id == "sb" and workspace.is_dir()
-    assert len(attempts) == 2 and clock() >= 1
+    assert len(attempts) == 1 + lathe._TOOLBOX_STABLE_PROBES and clock() >= 1
+
+
+PROXY_401 = httpx.Response(401, json={"code": "UNAUTHORIZED", "message": "unauthorized", "source": "DAYTONA_PROXY"})
+
+
+@pytest.mark.story("return-after-absence", "upstream-failure-legible")
+async def test_wake_waits_out_proxy_auth_flapping(transport, clock):
+    # Observed live (#134): after a wake the proxy accepts one request, then
+    # refuses the next. Readiness resets on any refusal and waits for a run.
+    script = iter([process(), PROXY_401, process(), process(), process()])
+    seen = []
+    def handler(request):
+        call = (request.method, request.url.path)
+        seen.append(call)
+        if call == SEARCH:
+            return listing(record("stopped"))
+        if call == GET:
+            return httpx.Response(200, json=record("running" if START in seen else "stopped"))
+        if call == START:
+            return httpx.Response(202, json={})
+        assert call == EXECUTE
+        response = next(script)
+        return response if isinstance(response, httpx.Response) else httpx.Response(201, json=response)
+    async with httpx.AsyncClient(transport=transport(handler)) as client:
+        sandbox_id, _ = await lathe._ensure_sandbox(lathe.Tools().valves.model_copy(update={
+            "daytona_api_key": "k", "deployment_label": "test", "daytona_api_url": "https://api.test",
+            "daytona_proxy_url": "https://proxy.test"}), USER["email"], client)
+    assert sandbox_id == "sb" and seen.count(EXECUTE) == 5  # success, refusal, then three in a row
+
+
+@pytest.mark.story("upstream-failure-legible", "small-agent-copes")
+async def test_proxy_refusal_says_nothing_ran_and_retry_is_safe(tools, sandbox, http):
+    http(lambda request: PROXY_401)
+    result = await tools.read("/home/daytona/workspace/x", __user__=USER, __chat_id__="c")
+    assert result.startswith("Error:") and "nothing ran" in result and "retry" in result
+    # Other 401s are not explained away as wake flapping.
+    http(lambda request: httpx.Response(401, json={"code": "UNAUTHORIZED", "source": "DAYTONA_API"}))
+    result = await tools.read("/home/daytona/workspace/x", __user__=USER, __chat_id__="c")
+    assert "nothing ran" not in result and "401" in result
 
 
 @pytest.mark.parametrize("failure", ["http", "timeout", "mkdir"])
@@ -1976,7 +2015,8 @@ async def test_lifecycle_ready_and_restartable_states(lifecycle, clock, status, 
     assert sandbox_id == "sb"
     assert (message is None) if warning is None else warning in message
     assert [c for c in calls if c in (START, RESUME)] == ([action] if action else [])
-    assert calls.count(EXECUTE) == 1
+    # A wake waits for consecutive authenticated probes (#134); a running sandbox needs one.
+    assert calls.count(EXECUTE) == (lathe._TOOLBOX_STABLE_PROBES if action else 1)
     assert (clock() > 0) == bool(action)
 
 
