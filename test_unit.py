@@ -1830,7 +1830,7 @@ async def test_deletion_in_progress_never_creates_replacement(lifecycle, clock):
 
 @pytest.mark.parametrize("status,warning,action", [
     ("running", None, None),
-    ("stopped", "running processes were lost", START),
+    ("stopped", "woke from stopped", START),
     ("paused", "processes and interpreter state were kept", RESUME),
 ])
 @pytest.mark.story("return-after-absence")
@@ -1922,7 +1922,7 @@ async def test_duplicate_sandbox_association_refuses_use_and_destroy(tools, http
 @pytest.mark.story("upstream-failure-legible")
 async def test_resume_that_stops_fails_without_polling_until_timeout(lifecycle, clock):
     _, ensure = lifecycle
-    with pytest.raises(RuntimeError, match="Sandbox stopped after"):
+    with pytest.raises(RuntimeError, match="Sandbox stopped again after"):
         await ensure(record("paused"), record("assigned"), record("stopped"))
     assert clock() < 10
 
@@ -2882,7 +2882,7 @@ async def test_live_view_offer_follows_first_page_poke_once_per_chat(tools, monk
 async def test_stop_warns_about_input_after_restart(tools, sandbox, http):
     http(fake_desktop(True)["handler"])
     result = await tools.poke("stop", __user__=USER)
-    assert "crashes" in result and "sandbox restarts" in result
+    assert "crashes" in result and "stopped and woken" in result
 
 
 @pytest.mark.story("looking-never-acts")

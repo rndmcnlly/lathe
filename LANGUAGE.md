@@ -1,7 +1,10 @@
 # Lathe: ubiquitous language
 
-Status: adopted for `docs/` (the public landing page, 2026-11-28); proposed for
-`lathe.py` tool text and manuals, the README and other documents. Once adopted
+Status: adopted for `docs/` (the public landing page) and for `lathe.py`'s
+model-facing text (tool descriptions, manuals, notices, confirmations; Lathe
+2.1.2), 2026-11-28. Proposed for the README and other documents. Private helper
+docstrings and comments may keep implementation words (chat state, harness
+message, snapshot script). Once adopted
 everywhere, "Avoid" words become lint targets. [JOURNEYS.md](JOURNEYS.md) uses
 these terms.
 
@@ -203,7 +206,9 @@ version, against a named host.
 - Is "Constellation" the right word, or does "host platform" read better to admins
   who have never heard of BayLeaf? It is used here because a deployment's
   neighbors are several systems, not one platform.
-- Tool text still says bare "workspace" (`glob`, `grep`, `bash` workdir). Follow
-  `docs/` ("workspace folder"), or is the absolute path in those descriptions enough?
+- Decided for 2.1.2: tool text keeps bare "workspace", because its absolute path
+  (`/home/daytona/workspace`) always appears nearby and agents already know the
+  word; person-facing text says "workspace folder". Revisit if an AX report finds
+  agents treating the workspace as the whole sandbox.
 - The Daytona column is read from the state strings `lathe.py` handles, not from
   Daytona's published schema; confirm it against the live API before adopting.
