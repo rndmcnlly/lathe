@@ -645,18 +645,22 @@ asyncio.run(main())
         async with httpx.AsyncClient() as client:
             before = await _find_sandbox(tools.valves, TEST_EMAIL, client)
 
-        for paused in (False, True):
+        for action, status in (("restart", "running"), ("pause", "paused"), ("stop", "stopped")):
             output = await tools.bash("touch /dev/shm/lathe-restart-probe", **ctx)
             require(not output.startswith("Error:"), output)
-            if paused:
-                await change_state("pause", "paused")
+            if status != "running":
+                await change_state(action, status)
             output = await tools.restart(__user__=user, __event_emitter__=emitter, __event_call__=confirmed)
             require(output.startswith("Sandbox restarted."), output)
             async with httpx.AsyncClient() as client:
                 after = await _find_sandbox(tools.valves, TEST_EMAIL, client)
             require(after["id"] == before["id"], "Restart replaced the sandbox")
-            for key in ("cpu", "memory_mib", "disk_max_mib", "lifecycle_policy"):
+            for key in ("cpu", "memory_mib", "disk_max_mib"):
                 require(after[key] == before[key], f"Restart changed {key}")
+            # Daytona rearms deadlines and updates activity timestamps on boot.
+            for key in ("idle_expiry_seconds", "on_idle_timeout", "timeout_seconds", "on_timeout", "wake_on_request"):
+                require(after["lifecycle_policy"].get(key) == before["lifecycle_policy"].get(key),
+                        f"Restart changed lifecycle policy setting {key}")
             output = await tools.read(test_file, **ctx)
             require(canary in output and "OMEGA" in output, output)
             output = await tools.bash("test ! -e /dev/shm/lathe-restart-probe && echo memory-cleared", **ctx)
@@ -683,6 +687,7 @@ asyncio.run(main())
         # than reporting a cascade of failures against a broken fixture.
         for name, scenario in [
             ("core tool roundtrip", core_tool_roundtrip),
+            ("confirmed restart from running, paused and stopped keeps ID, disk and policy", restart_keeps_sandbox_and_disk),
             ("view tool roundtrip", view_tool_roundtrip),
             ("onboarding and persistent interpreter", onboarding_and_interpreter),
             ("independent toolkit workers share interpreter identity", multiworker_interpreter),
@@ -690,10 +695,9 @@ asyncio.run(main())
             ("background completion notice", background_completion_notice),
             ("background notice claimed once across workers", background_notice_claimed_once_across_workers),
             ("signed preview URL", expose_contract),
+            ("desktop input, screenshots and VNC transport", computer_roundtrip),
             ("processes and interpreter survive sandbox pause", everything_survives_pause),
             ("ordinary workspace survives sandbox stop", workspace_survives_stop),
-            ("confirmed restart from running and paused keeps ID, disk and policy", restart_keeps_sandbox_and_disk),
-            ("desktop input, screenshots and VNC transport", computer_roundtrip),
             ("browser page commands with desktop auto-start", browser_roundtrip),
             ("disabled auto-create policy", disabled_auto_create_is_respected),
         ]:

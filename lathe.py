@@ -4173,7 +4173,7 @@ async def _restart_target(valves, email: str, sandbox_id: str, client: httpx.Asy
     return sandbox
 
 
-async def _boot_for_restart(valves, email: str, sandbox_id: str, action: str, client: httpx.AsyncClient) -> None:
+async def _boot_for_restart(valves, email: str, sandbox_id: str, action: str, client: httpx.AsyncClient) -> dict:
     response = await client.post(
         _api(valves, f"/sandboxes/{sandbox_id}/{action}"), headers=_headers(valves), timeout=30.0,
     )
@@ -4186,11 +4186,37 @@ async def _boot_for_restart(valves, email: str, sandbox_id: str, action: str, cl
         sandbox = await _restart_target(valves, email, sandbox_id, client)
         status = sandbox["status"]
         if status == "running":
-            return
+            return sandbox
         if status not in _SANDBOX_WAIT_STATES and status not in ("paused", "stopped"):
             raise RuntimeError(f"Daytona {action} did not reach running (status: {status}).")
         await asyncio.sleep(1)
     raise RuntimeError(f"Daytona accepted {action}, but the sandbox did not reach running within 120 seconds.")
+
+
+async def _wait_for_restarted_toolbox(valves, sandbox: dict, client: httpx.AsyncClient) -> bool:
+    proxy = sandbox.get("toolbox_proxy_url") or ""
+    base = valves.daytona_proxy_url or (proxy if proxy.startswith("https://") else "")
+    if not base:
+        return False
+    url = f"{base.rstrip('/')}/{sandbox['id']}/processes"
+    deadline = time.monotonic() + 30
+    consecutive = 0
+    while time.monotonic() < deadline:
+        try:
+            response = await client.get(
+                url, params={"state": "running"}, headers=_headers(valves), timeout=4.0,
+            )
+            response.raise_for_status()
+        except httpx.HTTPError:
+            consecutive = 0
+        else:
+            # The proxy can alternate between success and a stale 401 just after
+            # a reboot. Look for stable access without running anything in the guest.
+            consecutive += 1
+            if consecutive == 3:
+                return True
+        await asyncio.sleep(2)
+    return False
 
 
 class Tools:
@@ -5089,9 +5115,14 @@ class Tools:
                 if status == "paused":
                     await _boot_for_restart(valves, email, sid, "resume", client)
                 action = "start" if status == "stopped" else "restart"
-                await _boot_for_restart(valves, email, sid, action, client)
+                running = await _boot_for_restart(valves, email, sid, action, client)
+                await _emit(__event_emitter__, "Sandbox restarted; checking toolbox access...")
+                ready = await _wait_for_restarted_toolbox(valves, running, client)
                 await _emit(__event_emitter__, "Sandbox restarted", done=True)
-                return "Sandbox restarted. Disk files and settings were kept; prior processes and memory are gone."
+                result = "Sandbox restarted. Disk files and settings were kept; prior processes and memory are gone."
+                if not ready:
+                    result += " The toolbox is still unavailable or unstable. If it does not recover, contact your administrator."
+                return result
         except Exception as exc:
             await _emit(__event_emitter__, "Restart failed", done=True)
             return f"Error: {exc}"

@@ -1938,6 +1938,12 @@ async def test_restart_uses_control_plane_and_waits_for_fresh_boot(tools, http, 
             (*GET, httpx.Response(200, json={**running, "status": "booting"})),
             (*GET, httpx.Response(200, json=running)),
         ])
+    responses.extend([
+        ("GET", "/sb/processes", httpx.Response(401)),
+        ("GET", "/sb/processes", httpx.Response(200, json={"processes": []})),
+        ("GET", "/sb/processes", httpx.Response(200, json={"processes": []})),
+        ("GET", "/sb/processes", httpx.Response(200, json={"processes": []})),
+    ])
     pending = iter(responses)
 
     def handler(request):
@@ -1950,6 +1956,7 @@ async def test_restart_uses_control_plane_and_waits_for_fresh_boot(tools, http, 
     http(handler)
     result = await tools.restart(__user__=USER, __event_call__=confirmation)
     assert "Sandbox restarted" in result
+    assert "toolbox" not in result
     assert next(pending, None) is None
 
 
@@ -1995,6 +2002,32 @@ async def test_restart_does_not_touch_reassociated_sandbox(tools, http):
     http(handler)
     result = await tools.restart(__user__=USER, __event_call__=AsyncMock(return_value=True))
     assert "no longer associated" in result
+
+
+async def test_restart_reports_completed_reboot_when_toolbox_stays_unavailable(tools, http, clock):
+    original = {**record(), "persistent": True}
+    toolbox_checks = 0
+
+    def handler(request):
+        nonlocal toolbox_checks
+        method, path = request.method, request.url.path
+        if (method, path) == SEARCH:
+            return listing(original)
+        if (method, path) == GET:
+            return httpx.Response(200, json=original)
+        if path == "/sandboxes/sb/restart":
+            assert method == "POST"
+            return httpx.Response(202, json={"id": "sb", "status": "stopping"})
+        assert (method, path) == ("GET", "/sb/processes")
+        toolbox_checks += 1
+        return httpx.Response(401)
+
+    http(handler)
+    result = await tools.restart(__user__=USER, __event_call__=AsyncMock(return_value=True))
+    assert result.startswith("Sandbox restarted.")
+    assert "toolbox" in result and "unavailable" in result
+    assert toolbox_checks > 1
+    assert clock() <= 65
 
 
 async def test_execute_follows_log_pages_and_separates_channels(tools, transport):
